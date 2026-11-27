@@ -9,7 +9,7 @@ Signature   = "$Windows NT$"
 Class       = MEDIA
 Provider    = %ProviderName%
 ClassGUID   = {4d36e96c-e325-11ce-bfc1-08002be10318}
-DriverVer   = 11/27/2026,1.0.1.0
+DriverVer   = 11/27/2026,1.0.2.0
 CatalogFile = jinlonaudio.cat
 PnpLockDown = 1
 
@@ -74,6 +74,14 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%JINLON.TopologySpeaker.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+; Windows inbox Audio Enhancements (Loudness Equalization / light DRC) for Speakers
+HKR,FX\0,%PKEY_ItemNameDisplay%,,%FX_FriendlyName%
+HKR,FX\0,%PKEY_FX_StreamEffectClsid%,,%FX_STREAM_CLSID%
+HKR,FX\0,%PKEY_FX_ModeEffectClsid%,,%FX_MODE_CLSID%
+HKR,FX\0,%PKEY_FX_UiClsid%,,%FX_UI_CLSID%
+HKR,FX\0,%PKEY_FX_Association%,,%KSNODETYPE_ANY%
+HKR,FX\0,%PKEY_SFX_ProcessingModes_Supported_For_Streaming%,0x00010000,%AUDIO_SIGNALPROCESSINGMODE_DEFAULT%
+HKR,FX\0,%PKEY_MFX_ProcessingModes_Supported_For_Streaming%,0x00010000,%AUDIO_SIGNALPROCESSINGMODE_DEFAULT%
 
 [JINLON.I.WaveDmic]
 AddReg = JINLON.I.WaveDmic.AddReg
@@ -192,6 +200,18 @@ KSCATEGORY_TOPOLOGY    = "{DDA54A40-1E4C-11D1-A050-405705C10000}"
 KSNODETYPE_ANY         = "{00000000-0000-0000-0000-000000000000}"
 PKEY_AudioEndpoint_Association               = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
 PKEY_AudioEndpoint_Supports_EventDriven_Mode = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},7"
+PKEY_ItemNameDisplay                         = "{B725F130-47EF-101A-A5F1-02608C9EEBAC},10"
+PKEY_FX_Association                          = "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},0"
+PKEY_FX_UiClsid                              = "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},3"
+PKEY_FX_StreamEffectClsid                    = "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},5"
+PKEY_FX_ModeEffectClsid                      = "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},6"
+PKEY_SFX_ProcessingModes_Supported_For_Streaming = "{D3993A3F-99C2-4402-B5EC-A92A0367664B},5"
+PKEY_MFX_ProcessingModes_Supported_For_Streaming = "{D3993A3F-99C2-4402-B5EC-A92A0367664B},6"
+AUDIO_SIGNALPROCESSINGMODE_DEFAULT           = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
+FX_UI_CLSID                                  = "{5860E1C5-F95C-4a7a-8EC8-8AEF24F379A1}"
+FX_STREAM_CLSID                              = "{62dc1a93-ae24-464c-a43e-452f824c4250}"
+FX_MODE_CLSID                                = "{637c490d-eee3-4c0a-973f-371958802da2}"
+FX_FriendlyName                              = "Microsoft Audio Home Theater Effects"
 ProviderName = "jinlon-dev"
 MfgName      = "jinlon-dev"
 DiskName     = "jinlonaudio Installation Disk"
