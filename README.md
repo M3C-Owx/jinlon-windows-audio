@@ -2,19 +2,19 @@
 
 Free, open-source, OEM-like Windows 10/11 audio driver stack for the **HP Elite c1030 Chromebook (Google "Jinlon", Comet Lake i5-10310U)** running MrChromebox UEFI firmware.
 
-Runs directly on the Intel SST DSP using community-signed **Sound Open Firmware (SOF 2.2.0)** — no paid drivers and no extra user-space apps required.
+Runs directly on the Intel SST DSP using community-signed **Sound Open Firmware (SOF 2.2.0)**. No paid drivers and no extra user-space apps required.
 
-> **Disclaimer:** This is a **vibecoded** (AI-assisted) community project. **Install at your own risk** — this is a kernel-mode driver, so while it is tested and stable on Jinlon, bugs can cause a BSOD or bootloop (see [Recovery](#recovery) below). If you don't want to use a vibecoded / test-signed driver, you can buy the officially signed commercial driver from CoolStar: https://coolstar.org/chromebook/windows-install.html (see also https://docs.chrultrabook.com/).
+> **Disclaimer:** This is a **vibecoded** (AI-assisted) community project. **Install at your own risk.** Because this is a kernel-mode driver, bugs can cause a BSOD or bootloop even though it has been tested and is stable on Jinlon (see [Recovery](#recovery) below). If you prefer an officially signed commercial driver without test-signing mode, you can buy CoolStar's driver here: https://coolstar.org/chromebook/windows-install.html (see also https://docs.chrultrabook.com/).
 
 ## Features
 
-- **Speakers** (MAX98357A on SSP1, pipeline 7) with ChromeOS Jinlon speaker EQ (`EQ_IIR` in DSP)
-- **Headphones** (RT5682 on SSP0, pipeline 1) with automatic 3.5 mm jack detection and auto-switch
-- **Headset Microphone** (RT5682 on SSP0, pipeline 2) — 0 dB analog boost + clean +18 dB DSP gain + 100 Hz high-pass filter
-- **Built-in Microphones** (DMIC0, pipeline 3) — 2-channel PDM0, 100 Hz high-pass filter, Windows 2-mic linear array geometry
-- **Inline Headset Buttons** — Play/Pause, Voice, Volume Up/Down via HID Consumer Control (CTIA/Android 4-button headsets; Apple 3.5 mm headsets support Play/Pause)
-- **Interrupt-driven streaming** — HDA BDL IOC interrupts (no 1 ms polling timer), stable under 100% CPU load
-- **Battery friendly** — PortCls runtime idle powers the DSP down to **D3** after 10 s of silence, and wakes cleanly to D0 on playback/capture and S3 sleep/resume
+- **Speakers** (MAX98357A on SSP1, pipeline 7): ChromeOS Jinlon speaker EQ (`EQ_IIR` in DSP)
+- **Headphones** (RT5682 on SSP0, pipeline 1): automatic 3.5 mm jack detection and auto-switch
+- **Headset Microphone** (RT5682 on SSP0, pipeline 2): 0 dB analog boost, clean +18 dB DSP gain, and 100 Hz high-pass filter
+- **Built-in Microphones** (DMIC0, pipeline 3): 2-channel PDM0, 100 Hz high-pass filter, Windows 2-mic linear array geometry
+- **Inline Headset Buttons**: Play/Pause, Voice, Volume Up/Down via HID Consumer Control (CTIA/Android 4-button headsets; Apple 3.5 mm headsets support Play/Pause)
+- **Interrupt-driven streaming**: HDA BDL IOC interrupts (no 1 ms polling timer), stable under 100% CPU load
+- **Battery friendly**: PortCls runtime idle powers the DSP down to **D3** after 10 s of silence, and wakes cleanly to D0 on playback/capture and S3 sleep/resume
 
 ## Important Note: Test-Signing Mode
 
@@ -27,13 +27,13 @@ Because this is a free community project without a paid EV Code Signing certific
    ```powershell
    .\install.ps1
    ```
-   *(The installer creates a System Restore point, imports the test certificate, enables test-signing, and installs all 4 drivers silently — no test sounds are played.)*
+   *(The installer creates a System Restore point, imports the test certificate, enables test-signing, and installs all 4 drivers silently without playing test sounds.)*
 3. **Reboot** when prompted.
 
 ### Optional scripts
-- `.\toggle-eq.ps1 -Off` / `.\toggle-eq.ps1 -On` — toggle speaker EQ without rebooting
-- `.\cleanup-ghosts.ps1` — remove stale non-present Jinlon audio endpoints after upgrades
-- `.\uninstall.ps1` — remove all 4 drivers, test certificate, and disable test-signing
+- `.\toggle-eq.ps1 -Off` / `.\toggle-eq.ps1 -On`: toggle speaker EQ without rebooting
+- `.\cleanup-ghosts.ps1`: remove stale non-present Jinlon audio endpoints after upgrades
+- `.\uninstall.ps1`: remove all 4 drivers, remove the test certificate, and disable test-signing
 
 ## Building from Source
 
@@ -61,4 +61,4 @@ HKLM\SYSTEM\CurrentControlSet\Services\jinlonaudio\Start = 4
 
 ## Licenses
 
-Original code is MIT-licensed (`LICENSE`). Third-party open-source components (`SimpleAudioSample`, `sklhdaudbus`, `max98357a`, `rt5682`, SOF firmware) retain their original permissive licenses — see `THIRD_PARTY_LICENSES.md`.
+Original code is MIT-licensed (`LICENSE`). Third-party open-source components (`SimpleAudioSample`, `sklhdaudbus`, `max98357a`, `rt5682`, SOF firmware) retain their original permissive licenses (see `THIRD_PARTY_LICENSES.md`).
