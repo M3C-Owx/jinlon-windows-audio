@@ -8,12 +8,12 @@ Runs directly on the Intel SST DSP using community-signed **Sound Open Firmware 
 
 ## Features
 
-- **Speakers** (MAX98357A on SSP1, pipeline 7): ChromeOS Jinlon speaker EQ (`EQ_IIR` in DSP)
-- **Headphones** (RT5682 on SSP0, pipeline 1): automatic 3.5 mm jack detection and auto-switch
+- **Speakers** (MAX98357A on SSP1, pipeline 7): ChromeOS Jinlon speaker EQ (`EQ_IIR` in DSP) plus Windows inbox Audio Enhancements (Loudness Equalization, Bass Boost, etc. in Sound Properties)
+- **Headphones** (RT5682 on SSP0, pipeline 1): bit-exact 24-bit/48 kHz output with automatic 3.5 mm jack detection and auto-switch
 - **Headset Microphone** (RT5682 on SSP0, pipeline 2): 0 dB analog boost, clean +18 dB DSP gain, and 100 Hz high-pass filter
 - **Built-in Microphones** (DMIC0, pipeline 3): 2-channel PDM0, 100 Hz high-pass filter, Windows 2-mic linear array geometry
 - **Inline Headset Buttons**: Play/Pause, Voice, Volume Up/Down via HID Consumer Control (CTIA/Android 4-button headsets; Apple 3.5 mm headsets support Play/Pause)
-- **Interrupt-driven streaming**: HDA BDL IOC interrupts (no 1 ms polling timer), stable under 100% CPU load
+- **Interrupt-driven streaming and IPC**: HDA BDL IOC interrupts (no 1 ms polling timer, stable under 100% CPU load) and interrupt-driven DSP IPC (`PPCTL.PIE`)
 - **Battery friendly**: PortCls runtime idle powers the DSP down to **D3** after 10 s of silence, and wakes cleanly to D0 on playback/capture and S3 sleep/resume
 
 ## Important Note: Test-Signing Mode
