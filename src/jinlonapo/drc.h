@@ -147,16 +147,16 @@ public:
             hpHigh_[ch].SetHighpass(fs, 3500.0f);
         }
 
-        // 4) Balanced warm 3-band DRC:
-        //    Band 0 (Low < 320 Hz):     full, warm punch (+7.5 dB makeup, gentler ratio)
-        //    Band 1 (Mid 320-3500 Hz):  clear vocals/body (+5.0 dB makeup)
-        //    Band 2 (High > 3500 Hz):   smooth, airy treble (+4.0 dB makeup)
-        band_[0].Configure(fs, -18.0f, 2.8f, 6.0f, 5.0f, 85.0f, 7.5f);
-        band_[1].Configure(fs, -19.0f, 3.0f, 6.0f, 3.0f, 65.0f, 5.0f);
-        band_[2].Configure(fs, -21.0f, 2.8f, 6.0f, 2.0f, 55.0f, 4.0f);
+        // 4) Balanced warm 3-band DRC (trimmed -4.5 dB so 100% Windows volume is loud & clean, not harsh):
+        //    Band 0 (Low < 320 Hz):     full, warm punch (+3.0 dB makeup, gentler ratio)
+        //    Band 1 (Mid 320-3500 Hz):  clear vocals/body (+0.5 dB makeup)
+        //    Band 2 (High > 3500 Hz):   smooth, airy treble (-0.5 dB makeup)
+        band_[0].Configure(fs, -18.0f, 2.8f, 6.0f, 5.0f, 85.0f, 3.0f);
+        band_[1].Configure(fs, -19.0f, 3.0f, 6.0f, 3.0f, 65.0f, 0.5f);
+        band_[2].Configure(fs, -21.0f, 2.8f, 6.0f, 2.0f, 55.0f, -0.5f);
 
-        // 5) Final brickwall safety limiter at -0.5 dBFS
-        limiter_.Configure(fs, -0.5f, 20.0f, 1.0f, 0.2f, 40.0f, 0.0f);
+        // 5) Final brickwall safety limiter at -3.5 dBFS (protects MAX98357A at 100% volume)
+        limiter_.Configure(fs, -3.5f, 20.0f, 1.0f, 0.2f, 40.0f, 0.0f);
         Reset();
     }
 

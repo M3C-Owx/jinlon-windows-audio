@@ -57,7 +57,7 @@
       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH)</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Inf>
-      <TimeStamp>1.1.6</TimeStamp>
+      <TimeStamp>1.1.7</TimeStamp>
     </Inf>
     <DriverSign>
       <FileDigestAlgorithm>SHA256</FileDigestAlgorithm>
