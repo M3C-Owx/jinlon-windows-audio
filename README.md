@@ -32,18 +32,12 @@ Experimental models share the same Comet Lake RT5682 + MAX98357A audio hardware 
 Requires Windows **test-signing mode** (the installer enables it for you, so Secure Boot must be disabled in UEFI).
 
 1. Download and extract the latest `jinlon-windows-audio-*.zip` from **Releases**.
-2. Open **PowerShell as Administrator** in the extracted folder and run:
-   ```powershell
-   .\install.ps1
-   ```
-   *(Checks Secure Boot, creates a System Restore point, imports the test certificate, enables test-signing, detects your Chromebook board, and installs all 4 drivers silently without playing test sounds.)*
+2. Right-click **`install.cmd`** and select **Run as administrator**.
+   *(No need to change PowerShell ExecutionPolicy. The installer checks Secure Boot, creates a System Restore point, imports the test certificate, enables test-signing, detects your Chromebook board, and installs all 4 drivers silently without playing test sounds.)*
 3. **Reboot** when prompted.
 4. *(Optional)* Run `JinlonAudioTray.exe` for the system tray controls.
 
-To uninstall everything and disable test-signing:
-```powershell
-.\uninstall.ps1
-```
+To uninstall everything and disable test-signing, right-click **`uninstall.cmd`** and select **Run as administrator**.
 
 ---
 
