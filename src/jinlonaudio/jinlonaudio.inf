@@ -9,7 +9,7 @@ Signature   = "$Windows NT$"
 Class       = MEDIA
 Provider    = %ProviderName%
 ClassGUID   = {4d36e96c-e325-11ce-bfc1-08002be10318}
-DriverVer   = 11/27/2026,1.0.6.0
+DriverVer   = 11/27/2026,1.1.6.0
 CatalogFile = jinlonaudio.cat
 PnpLockDown = 1
 
@@ -18,6 +18,7 @@ PnpLockDown = 1
 
 [SourceDisksFiles]
 jinlonaudio.sys = 222
+jinlonapo.dll   = 222
 sof-cml.ri      = 222
 
 [SignatureAttributes]
@@ -41,6 +42,7 @@ JINLON_SA.FwList   = 12,jinlonsof ; %SystemRoot%\System32\drivers\jinlonsof (JSO
 
 [JINLON_SA.CopyList]
 jinlonaudio.sys
+jinlonapo.dll
 
 [JINLON_SA.FwList]
 sof-cml.ri
@@ -58,6 +60,22 @@ HKR,Drivers\mixer\wdmaud.drv,Description,,%JINLON.DeviceDesc%
 HKR,PowerSettings,ConservationIdleTime,1,0a,00,00,00
 HKR,PowerSettings,PerformanceIdleTime,1,0a,00,00,00
 HKR,PowerSettings,IdlePowerState,1,03,00,00,00
+; Jinlon Speaker 3-Band DRC APO (COM + AudioEngine registration)
+HKCR,CLSID\%JINLON_APO_CLSID%,,,%JINLON_APO_FriendlyName%
+HKCR,CLSID\%JINLON_APO_CLSID%\InprocServer32,,0x00020000,%13%\jinlonapo.dll
+HKCR,CLSID\%JINLON_APO_CLSID%\InprocServer32,ThreadingModel,,"Both"
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"FriendlyName",,%JINLON_APO_FriendlyName%
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"Copyright",,"Jinlon Windows Audio Contributors"
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"MajorVersion",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"MinorVersion",0x00010001,0
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"Flags",0x00010001,0x0000000d
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"MinInputConnections",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"MaxInputConnections",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"MinOutputConnections",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"MaxOutputConnections",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"MaxInstances",0x00010001,0xffffffff
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"NumAPOInterfaces",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"APOInterface0",,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
 
 [JINLON.I.WaveSpeaker]
 AddReg = JINLON.I.WaveSpeaker.AddReg
@@ -67,7 +85,12 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%JINLON.WaveSpeaker.szPname%
 
 [JINLON.I.TopologySpeaker]
+DelReg = JINLON.I.TopologySpeaker.DelReg
 AddReg = JINLON.I.TopologySpeaker.AddReg
+
+[JINLON.I.TopologySpeaker.DelReg]
+HKR,FX\0,%PKEY_FX_EndpointEffectClsid%
+HKR,FX\0,%PKEY_EFX_ProcessingModes_Supported_For_Streaming%
 
 [JINLON.I.TopologySpeaker.AddReg]
 HKR,,CLSID,,%Proxy.CLSID%
@@ -77,7 +100,7 @@ HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
 ; Windows inbox Audio Enhancements (Loudness Equalization / light DRC) for Speakers
 HKR,FX\0,%PKEY_ItemNameDisplay%,,%FX_FriendlyName%
 HKR,FX\0,%PKEY_FX_StreamEffectClsid%,,%FX_STREAM_CLSID%
-HKR,FX\0,%PKEY_FX_ModeEffectClsid%,,%FX_MODE_CLSID%
+HKR,FX\0,%PKEY_FX_ModeEffectClsid%,,%JINLON_APO_CLSID%
 HKR,FX\0,%PKEY_FX_UiClsid%,,%FX_UI_CLSID%
 HKR,FX\0,%PKEY_FX_Association%,,%KSNODETYPE_ANY%
 HKR,FX\0,%PKEY_SFX_ProcessingModes_Supported_For_Streaming%,0x00010000,%AUDIO_SIGNALPROCESSINGMODE_DEFAULT%
@@ -205,13 +228,17 @@ PKEY_FX_Association                          = "{D04E05A6-594B-4fb6-A80D-01AF5EE
 PKEY_FX_UiClsid                              = "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},3"
 PKEY_FX_StreamEffectClsid                    = "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},5"
 PKEY_FX_ModeEffectClsid                      = "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},6"
+PKEY_FX_EndpointEffectClsid                  = "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},7"
 PKEY_SFX_ProcessingModes_Supported_For_Streaming = "{D3993A3F-99C2-4402-B5EC-A92A0367664B},5"
 PKEY_MFX_ProcessingModes_Supported_For_Streaming = "{D3993A3F-99C2-4402-B5EC-A92A0367664B},6"
+PKEY_EFX_ProcessingModes_Supported_For_Streaming = "{D3993A3F-99C2-4402-B5EC-A92A0367664B},7"
 AUDIO_SIGNALPROCESSINGMODE_DEFAULT           = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
 FX_UI_CLSID                                  = "{5860E1C5-F95C-4a7a-8EC8-8AEF24F379A1}"
 FX_STREAM_CLSID                              = "{62dc1a93-ae24-464c-a43e-452f824c4250}"
 FX_MODE_CLSID                                = "{637c490d-eee3-4c0a-973f-371958802da2}"
 FX_FriendlyName                              = "Microsoft Audio Home Theater Effects"
+JINLON_APO_CLSID                             = "{7A4C8F21-9E3B-4D12-B65A-3C8E1D2F4A90}"
+JINLON_APO_FriendlyName                      = "Jinlon Speaker DRC APO"
 ProviderName = "jinlon-dev"
 MfgName      = "jinlon-dev"
 DiskName     = "jinlonaudio Installation Disk"

@@ -8,17 +8,17 @@ Runs directly on the Intel SST DSP using community-signed **Sound Open Firmware 
 
 ## Features
 
-- **Speakers** (MAX98357A on SSP1, pipeline 7): ChromeOS Jinlon speaker EQ (`EQ_IIR` in DSP) plus Windows inbox Audio Enhancements (Loudness Equalization, Bass Boost, etc. in Sound Properties)
-- **Headphones** (RT5682 on SSP0, pipeline 1): bit-exact 24-bit/48 kHz output with automatic 3.5 mm jack detection and auto-switch
+- **Speakers** (MAX98357A on SSP1, pipeline 7): retuned speaker EQ (`EQ_IIR` in DSP) plus a built-in user-mode **Audio Processing Object (`jinlonapo.dll`)** packaged directly in `jinlonaudio.inf` with a psychoacoustic sub-bass harmonic enhancer, warmth voicing, stereo-linked 3-band Linkwitz-Riley DRC, and a -0.5 dBFS safety limiter. Can be toggled live via **Disable all enhancements** in Windows Sound Properties (leave Windows's own Bass Boost unchecked, as the built-in APO handles low-end warmth natively).
+- **Headphones** (RT5682 on SSP0, pipeline 1): bit-exact 24-bit/48 kHz output (no APO) with automatic 3.5 mm jack detection and auto-switch
 - **Headset Microphone** (RT5682 on SSP0, pipeline 2): 0 dB analog boost, clean +18 dB DSP gain, and 100 Hz high-pass filter
 - **Built-in Microphones** (DMIC0, pipeline 3): 2-channel PDM0, 100 Hz high-pass filter, Windows 2-mic linear array geometry
 - **Inline Headset Buttons**: Play/Pause, Voice, Volume Up/Down via HID Consumer Control (CTIA/Android 4-button headsets; Apple 3.5 mm headsets support Play/Pause)
-- **Interrupt-driven streaming and IPC**: HDA BDL IOC interrupts (no 1 ms polling timer, stable under 100% CPU load) and interrupt-driven DSP IPC (`PPCTL.PIE`)
+- **Interrupt-driven streaming and IPC**: HDA BDL IOC interrupts (no 1 ms polling timer, stable under 100% CPU load and on battery) and interrupt-driven DSP IPC (`PPCTL.PIE`)
 - **Battery friendly**: PortCls runtime idle powers the DSP down to **D3** after 10 s of silence, and wakes cleanly to D0 on playback/capture and S3 sleep/resume
 
 ## Important Note: Test-Signing Mode
 
-Because this is a free community project without a paid EV Code Signing certificate / Microsoft Partner Center attestation signature, Windows requires **test-signing mode** (`bcdedit /set testsigning on`) to load the `.sys` drivers.
+Because this is a free community project without a paid EV Code Signing certificate / Microsoft Partner Center attestation signature, Windows requires **test-signing mode** (`bcdedit /set testsigning on`) to load the `.sys` drivers and the test-signed APO DLL.
 
 ## Installation (Pre-built Release ZIP)
 
@@ -27,11 +27,11 @@ Because this is a free community project without a paid EV Code Signing certific
    ```powershell
    .\install.ps1
    ```
-   *(The installer creates a System Restore point, imports the test certificate, enables test-signing, and installs all 4 drivers silently without playing test sounds.)*
+   *(The installer checks Secure Boot, creates a System Restore point, imports the test certificate, enables test-signing, and installs all 4 drivers silently without playing test sounds.)*
 3. **Reboot** when prompted.
 
 ### Optional scripts
-- `.\toggle-eq.ps1 -Off` / `.\toggle-eq.ps1 -On`: toggle speaker EQ without rebooting
+- `.\toggle-eq.ps1 -Off` / `.\toggle-eq.ps1 -On`: toggle speaker DSP EQ without rebooting
 - `.\cleanup-ghosts.ps1`: remove stale non-present Jinlon audio endpoints after upgrades
 - `.\uninstall.ps1`: remove all 4 drivers, remove the test certificate, and disable test-signing
 
@@ -39,7 +39,14 @@ Because this is a free community project without a paid EV Code Signing certific
 
 1. Install **Visual Studio 2022 Build Tools** (C++ desktop workload) and NuGet packages for Windows SDK + WDK `10.0.26100.6584` into `packages/` (see `src/Directory.Build.props`).
 2. Create a local test-signing certificate and configure it in Visual Studio / WDK signing settings.
-3. Build each project for `Release | x64` with MSBuild:
+3. Build and test-sign the speaker DRC APO (`jinlonapo.dll`) and copy it into `src/jinlonaudio/`:
+   ```powershell
+   cd src\jinlonapo
+   cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cl /nologo /O2 /MT /EHsc /LD /DUNICODE /D_UNICODE /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\um" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\shared" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\ucrt" jinlonapo.cpp /Fe:jinlonapo.dll /link /DEF:jinlonapo.def /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\um\x64" /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\ucrt\x64" ole32.lib uuid.lib kernel32.lib'
+   signtool sign /v /sha1 <CERT_THUMBPRINT> /fd SHA256 jinlonapo.dll
+   Copy-Item jinlonapo.dll ..\jinlonaudio\jinlonapo.dll -Force
+   ```
+4. Build each kernel driver for `Release | x64` with MSBuild:
    - `src/sklhdaudbus/sklhdaudbus.vcxproj`
    - `src/max98357a/max98357a/max98357a.vcxproj`
    - `src/rt5682/rt5682/rt5682.vcxproj`
