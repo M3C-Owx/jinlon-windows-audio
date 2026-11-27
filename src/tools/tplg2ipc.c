@@ -350,18 +350,24 @@ static void emit_dai_config(const widget* w, const struct j_comp_dai* cd, uint32
  */
 enum { BQ_NONE = 0, BQ_HIGHPASS = 2, BQ_HIGHSHELF = 5, BQ_PEAKING = 6 };
 typedef struct { int type; double f, q, gain; } eqband;
+/*
+ * Speaker EQ tuned for Windows (without ChromeOS's 3-band DRC makeup gain).
+ * Based on the Jinlon ChromeOS dsp.ini resonance frequencies, with gentler mid cuts
+ * (~50% depth), symmetric L/R stereo image, 140 Hz HPF to protect the tiny speakers,
+ * and 0 dB passband gain so it stays loud and open.
+ */
 static const eqband EQ_LEFT[] = {
-    { BQ_HIGHPASS, 150, 0, 0 }, { BQ_PEAKING, 590, 2, -3.2 }, { BQ_PEAKING, 2800, 2, -6 },
-    { BQ_PEAKING, 6750, 1.8, 2.1 }, { BQ_PEAKING, 10700, 2, -3.7 }, { BQ_PEAKING, 1870, 5, -9 },
-    { BQ_PEAKING, 850, 3.5, -3.8 },
+    { BQ_HIGHPASS, 140, 0, 0 }, { BQ_PEAKING, 590, 2.0, -1.5 }, { BQ_PEAKING, 850, 3.0, -2.0 },
+    { BQ_PEAKING, 1870, 4.0, -4.5 }, { BQ_PEAKING, 2800, 2.0, -3.0 },
+    { BQ_PEAKING, 6750, 1.8, 1.5 }, { BQ_PEAKING, 10700, 2.0, -1.5 },
 };
 static const eqband EQ_RIGHT[] = {
-    { BQ_HIGHPASS, 150, 0, 0 }, { BQ_PEAKING, 590, 2, -3.2 }, { BQ_PEAKING, 2800, 2, -6 },
-    { BQ_PEAKING, 6750, 1.8, 2.1 }, { BQ_PEAKING, 10700, 2, -3.7 }, { BQ_HIGHSHELF, 4800, 1, 1.5 },
-    { BQ_PEAKING, 1870, 5, -9 }, { BQ_PEAKING, 850, 3.5, -3.8 },
+    { BQ_HIGHPASS, 140, 0, 0 }, { BQ_PEAKING, 590, 2.0, -1.5 }, { BQ_PEAKING, 850, 3.0, -2.0 },
+    { BQ_PEAKING, 1870, 4.0, -4.5 }, { BQ_PEAKING, 2800, 2.0, -3.0 },
+    { BQ_PEAKING, 6750, 1.8, 1.5 }, { BQ_PEAKING, 10700, 2.0, -1.5 },
 };
 #define EQ_RATE 48000.0
-#define EQ_HEADROOM_DB (-2.0)   /* extra: ChromeOS relies on its DRC, which we cannot run */
+#define EQ_HEADROOM_DB (-1.0)   /* keeps peak <= +0.5 dB while preserving loudness */
 #define SOF_COMP_EQ_IIR 13
 #define SOF_IPC_COMP_SET_DATA_ SOF_CMD_TYPE(0x003)
 #define SOF_CTRL_TYPE_DATA_SET_ 5
