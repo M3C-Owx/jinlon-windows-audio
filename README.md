@@ -8,7 +8,7 @@ Runs directly on the Intel SST DSP using community-signed **Sound Open Firmware 
 
 ## Features
 
-- **Speakers** (MAX98357A on SSP1, pipeline 7): retuned speaker EQ (`EQ_IIR` in DSP) plus a built-in user-mode **Audio Processing Object (`jinlonapo.dll`)** packaged directly in `jinlonaudio.inf` with a psychoacoustic sub-bass harmonic enhancer, warmth voicing, stereo-linked 3-band Linkwitz-Riley DRC, and a -3.5 dBFS safety limiter. Can be toggled live via **Disable all enhancements** in Windows Sound Properties (leave Windows's own Bass Boost unchecked, as the built-in APO handles low-end warmth natively).
+- **Speakers** (MAX98357A on SSP1, pipeline 7): 150 Hz high-pass excursion protection in DSP (`EQ_IIR`) plus a built-in user-mode **Audio Processing Object (`jinlonapo.dll`)** packaged directly in `jinlonaudio.inf` implementing the exact factory ChromeOS Jinlon Bang & Olufsen audio chain (`[drc]` 3-band Linkwitz-Riley 400/1000 Hz compressor -> `[eq2]` 8-stage stereo speaker EQ -> `-4.5 dB` `db_at_100` master trim + safety limiter). Can be toggled live via **Disable all enhancements** in Windows Sound Properties.
 - **Headphones** (RT5682 on SSP0, pipeline 1): bit-exact 24-bit/48 kHz output (no APO) with automatic 3.5 mm jack detection and auto-switch
 - **Headset Microphone** (RT5682 on SSP0, pipeline 2): 0 dB analog boost, clean +18 dB DSP gain, and 100 Hz high-pass filter
 - **Built-in Microphones** (DMIC0, pipeline 3): 2-channel PDM0, 100 Hz high-pass filter, Windows 2-mic linear array geometry

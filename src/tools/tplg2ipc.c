@@ -357,17 +357,14 @@ typedef struct { int type; double f, q, gain; } eqband;
  * and 0 dB passband gain so it stays loud and open.
  */
 static const eqband EQ_LEFT[] = {
-    { BQ_HIGHPASS, 140, 0, 0 }, { BQ_PEAKING, 590, 2.0, -1.5 }, { BQ_PEAKING, 850, 3.0, -2.0 },
-    { BQ_PEAKING, 1870, 4.0, -4.5 }, { BQ_PEAKING, 2800, 2.0, -3.0 },
-    { BQ_PEAKING, 6750, 1.8, 1.5 }, { BQ_PEAKING, 10700, 2.0, -1.5 },
+    /* Pure 150 Hz HPF in DSP for excursion safety; full ChromeOS B&O [drc]->[eq2] runs in jinlonapo.dll */
+    { BQ_HIGHPASS, 150, 0, 0 },
 };
 static const eqband EQ_RIGHT[] = {
-    { BQ_HIGHPASS, 140, 0, 0 }, { BQ_PEAKING, 590, 2.0, -1.5 }, { BQ_PEAKING, 850, 3.0, -2.0 },
-    { BQ_PEAKING, 1870, 4.0, -4.5 }, { BQ_PEAKING, 2800, 2.0, -3.0 },
-    { BQ_PEAKING, 6750, 1.8, 1.5 }, { BQ_PEAKING, 10700, 2.0, -1.5 },
+    { BQ_HIGHPASS, 150, 0, 0 },
 };
 #define EQ_RATE 48000.0
-#define EQ_HEADROOM_DB (-1.0)   /* keeps peak <= +0.5 dB while preserving loudness */
+#define EQ_HEADROOM_DB (0.0)    /* 150 Hz Butterworth HPF has 0 dB passband peak */
 #define SOF_COMP_EQ_IIR 13
 #define SOF_IPC_COMP_SET_DATA_ SOF_CMD_TYPE(0x003)
 #define SOF_CTRL_TYPE_DATA_SET_ 5
