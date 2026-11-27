@@ -108,6 +108,8 @@ NTSTATUS JsofIpcParseWindows(_In_ PJSOF_CONTEXT ctx);
 NTSTATUS JsofIpcTx(_In_ PJSOF_CONTEXT ctx, _In_reads_bytes_(size) const VOID* msg, _In_ UINT32 size,
     _Out_writes_bytes_opt_(replySize) VOID* reply, _In_ UINT32 replySize);
 NTSTATUS JsofIpcSendList(_In_ PJSOF_CONTEXT ctx, _In_ const UINT8* list, _Out_ UINT32* sent);
+BOOLEAN  JsofIpcIrqActive(VOID);
+PKEVENT  JsofIpcIrqEvent(VOID);
 
 
 /*

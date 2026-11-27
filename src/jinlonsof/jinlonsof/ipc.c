@@ -173,6 +173,9 @@ static void service_dsp_msg(PJSOF_CONTEXT ctx)
     /* cnl_ipc_host_done */
     JsofDspUpdateBitsForced(ctx, CNL_DSP_REG_HIPCTDR, CNL_DSP_REG_HIPCTDR_BUSY, CNL_DSP_REG_HIPCTDR_BUSY);
     JsofDspUpdateBitsForced(ctx, CNL_DSP_REG_HIPCTDA, CNL_DSP_REG_HIPCTDA_DONE, CNL_DSP_REG_HIPCTDA_DONE);
+    if (JsofIpcIrqActive()) {
+        JsofDspUpdateBitsForced(ctx, CNL_DSP_REG_HIPCCTL, HDA_DSP_REG_HIPCCTL_BUSY, HDA_DSP_REG_HIPCCTL_BUSY);
+    }
 }
 
 NTSTATUS JsofIpcTx(_In_ PJSOF_CONTEXT ctx, _In_reads_bytes_(size) const VOID* msg, _In_ UINT32 size,
@@ -195,15 +198,20 @@ NTSTATUS JsofIpcTx(_In_ PJSOF_CONTEXT ctx, _In_reads_bytes_(size) const VOID* ms
         JsofSleepUs(200);
     }
 
+    BOOLEAN useIrq = JsofIpcIrqActive();
+    if (useIrq) {
+        KeResetEvent(JsofIpcIrqEvent());
+        JsofDspUpdateBitsForced(ctx, CNL_DSP_REG_HIPCCTL, HDA_DSP_REG_HIPCCTL_DONE, HDA_DSP_REG_HIPCCTL_DONE);
+    }
+
     /* cnl_ipc_send_msg: message via mailbox, then doorbell */
     mbox_write(ctx, ctx->HostBoxOffset, msg, size);
     KeMemoryBarrier();
     JsofDspWrite(ctx, CNL_DSP_REG_HIPCIDR, CNL_DSP_REG_HIPCIDR_BUSY);
 
     /*
-     * Wait for reply (HIPCIDA.DONE). Replies normally arrive within ~100-500 us, but a
-     * thread sleep lasts a whole timer tick (~15.6 ms on Windows), so spin briefly first
-     * (up to 3 ms, 10 us steps) and only then fall back to sleeping.
+     * Wait for reply (HIPCIDA.DONE). When IPC interrupts (PPCTL.PIE) are active, block on
+     * g_ipcevent instead of spinning; otherwise poll briefly then sleep.
      */
     ULONGLONG start = KeQueryInterruptTime();
     deadline = start + 10ULL * JSOF_IPC_TIMEOUT_US;
@@ -218,7 +226,12 @@ NTSTATUS JsofIpcTx(_In_ PJSOF_CONTEXT ctx, _In_reads_bytes_(size) const VOID* ms
                 JsofDspRead(ctx, CNL_DSP_REG_HIPCIDR), JsofDspRead(ctx, CNL_DSP_REG_HIPCIDA));
             return STATUS_IO_TIMEOUT;
         }
-        if (now - start < 30000ULL) {          /* 3 ms in 100 ns units */
+        if (useIrq && JsofIpcIrqActive()) {
+            LARGE_INTEGER wait;
+            wait.QuadPart = -(LONGLONG)(deadline - now);
+            (void)KeWaitForSingleObject(JsofIpcIrqEvent(), Executive, KernelMode, FALSE, &wait);
+            KeResetEvent(JsofIpcIrqEvent());
+        } else if (now - start < 30000ULL) {   /* 3 ms in 100 ns units */
             KeStallExecutionProcessor(10);
         } else {
             JsofSleepUs(100);
@@ -246,8 +259,11 @@ NTSTATUS JsofIpcTx(_In_ PJSOF_CONTEXT ctx, _In_reads_bytes_(size) const VOID* ms
         }
     }
 
-    /* cnl_ipc_dsp_done: ack the reply */
+    /* cnl_ipc_dsp_done: ack the reply and re-enable DONE interrupt */
     JsofDspUpdateBitsForced(ctx, CNL_DSP_REG_HIPCIDA, CNL_DSP_REG_HIPCIDA_DONE, CNL_DSP_REG_HIPCIDA_DONE);
+    if (useIrq && JsofIpcIrqActive()) {
+        JsofDspUpdateBitsForced(ctx, CNL_DSP_REG_HIPCCTL, HDA_DSP_REG_HIPCCTL_DONE, HDA_DSP_REG_HIPCCTL_DONE);
+    }
     return status;
 }
 

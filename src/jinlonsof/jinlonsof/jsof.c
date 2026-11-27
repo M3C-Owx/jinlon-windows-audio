@@ -78,15 +78,86 @@ static PVOID g_epcbctx[JSOF_EP_COUNT];
 static volatile LONG g_irqidx[JSOF_EP_COUNT];      /* HDA stream index with IOC armed, -1 = none */
 static volatile LONG g_irqcount[JSOF_EP_COUNT];
 static PUCHAR volatile g_irqbar;                    /* HDA BAR0 while the hook is registered */
+static PUCHAR volatile g_dspbar;                    /* DSP BAR4 while IPC IRQ is enabled */
+static KDPC g_ipcdpc;
+static KEVENT g_ipcevent;
+static volatile LONG g_ipcirqon;
+static volatile LONG g_ipcirqcount;
 static BOOLEAN g_irqreg;
 static VOID reg_ep(PJSOF_CONTEXT ctx, ULONG ep, PCWSTR name, ULONG value);
+
+BOOLEAN JsofIpcIrqActive(VOID)
+{
+    return g_ipcirqon != 0;
+}
+
+PKEVENT JsofIpcIrqEvent(VOID)
+{
+    return &g_ipcevent;
+}
+
+static KDEFERRED_ROUTINE jsof_ipc_dpc;
+static VOID jsof_ipc_dpc(PKDPC Dpc, PVOID Context, PVOID Arg1, PVOID Arg2)
+{
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+    InterlockedIncrement(&g_ipcirqcount);
+    KeSetEvent(&g_ipcevent, IO_NO_INCREMENT, FALSE);
+}
+
+static VOID ipc_irq_set(PJSOF_CONTEXT ctx, BOOLEAN enable)
+{
+    if (!ctx || !ctx->PpCap || !ctx->DspBar.Base.Base) {
+        return;
+    }
+    if (enable && g_irqreg && JsofRegGetULong(ctx, L"IpcIrqOff") == 0) {
+        g_dspbar = ctx->DspBar.Base.baseptr;
+        InterlockedExchange(&g_ipcirqon, 1);
+        /* route DSP IPC interrupts to host (PPCTL.PIE = 1) */
+        volatile ULONG* ppctl = (volatile ULONG*)(ctx->PpCap + SOF_HDA_REG_PP_PPCTL);
+        WRITE_REGISTER_ULONG(ppctl, READ_REGISTER_ULONG(ppctl) | SOF_HDA_PPCTL_PIE);
+        JsofRegSetULong(ctx, L"IpcIrqActive", 1);
+    } else {
+        InterlockedExchange(&g_ipcirqon, 0);
+        volatile ULONG* ppctl = (volatile ULONG*)(ctx->PpCap + SOF_HDA_REG_PP_PPCTL);
+        WRITE_REGISTER_ULONG(ppctl, READ_REGISTER_ULONG(ppctl) & ~SOF_HDA_PPCTL_PIE);
+        g_dspbar = NULL;
+        KeSetEvent(&g_ipcevent, IO_NO_INCREMENT, FALSE);
+        JsofRegSetULong(ctx, L"IpcIrqActive", 0);
+        JsofRegSetULong(ctx, L"IpcIrqCount", (ULONG)g_ipcirqcount);
+    }
+}
 
 static JSOF_BOOL jsof_isr(PVOID context)
 {
     UNREFERENCED_PARAMETER(context);
+    JSOF_BOOL ipcHandled = FALSE;
+
+    /* 1. DSP IPC interrupts (mask in HIPCCTL immediately to prevent any level-IRQ storm) */
+    PUCHAR dsp = g_dspbar;
+    if (g_ipcirqon && dsp) {
+        UINT32 adspis = READ_REGISTER_ULONG((volatile ULONG*)(dsp + HDA_DSP_REG_ADSPIS));
+        if (adspis != 0xFFFFFFFF && (adspis & HDA_DSP_ADSPIS_IPC)) {
+            UINT32 hipcida = READ_REGISTER_ULONG((volatile ULONG*)(dsp + CNL_DSP_REG_HIPCIDA));
+            UINT32 hipctdr = READ_REGISTER_ULONG((volatile ULONG*)(dsp + CNL_DSP_REG_HIPCTDR));
+            UINT32 mask = 0;
+            if (hipcida & CNL_DSP_REG_HIPCIDA_DONE) mask |= HDA_DSP_REG_HIPCCTL_DONE;
+            if (hipctdr & CNL_DSP_REG_HIPCTDR_BUSY) mask |= HDA_DSP_REG_HIPCCTL_BUSY;
+            if (mask) {
+                UINT32 ctl = READ_REGISTER_ULONG((volatile ULONG*)(dsp + CNL_DSP_REG_HIPCCTL));
+                WRITE_REGISTER_ULONG((volatile ULONG*)(dsp + CNL_DSP_REG_HIPCCTL), ctl & ~mask);
+                (void)KeInsertQueueDpc(&g_ipcdpc, NULL, NULL);
+                ipcHandled = TRUE;
+            }
+        }
+    }
+
+    /* 2. HDA stream IOC interrupts */
     PUCHAR bar = g_irqbar;
     if (!bar) {
-        return FALSE;
+        return ipcHandled;
     }
     for (ULONG ep = 0; ep < JSOF_EP_COUNT; ep++) {
         LONG idx = g_irqidx[ep];
@@ -98,7 +169,7 @@ static JSOF_BOOL jsof_isr(PVOID context)
             (void)KeInsertQueueDpc(&g_epdpc[ep], NULL, NULL);
         }
     }
-    return FALSE;   /* the bus driver acknowledges (clears SD_STS) and claims the interrupt */
+    return ipcHandled;  /* stream interrupts are cleared and claimed by sklhdaudbus */
 }
 
 static KDEFERRED_ROUTINE jsof_ep_dpc;
@@ -444,6 +515,7 @@ static NTSTATUS start_locked(PJSOF_CONTEXT ctx)
 
 static VOID free_ctx(PJSOF_CONTEXT ctx)
 {
+    ipc_irq_set(ctx, FALSE);
     if (g_irqreg) {
         g_irqbar = NULL;
         for (ULONG i = 0; i < JSOF_EP_COUNT; i++) irq_disarm(i);
@@ -476,6 +548,9 @@ NTSTATUS JsofStart(_In_ PDEVICE_OBJECT Pdo)
     if (!lockInit) {
         KeInitializeMutex(&g_lock, 0);
         KeInitializeSpinLock(&g_cblock);
+        KeInitializeEvent(&g_ipcevent, NotificationEvent, FALSE);
+        KeInitializeDpc(&g_ipcdpc, jsof_ipc_dpc, NULL);
+        KeSetImportanceDpc(&g_ipcdpc, HighImportance);
         for (ULONG i = 0; i < JSOF_EP_COUNT; i++) {
             KeInitializeDpc(&g_epdpc[i], jsof_ep_dpc, (PVOID)(ULONG_PTR)i);
             KeSetImportanceDpc(&g_epdpc[i], HighImportance);
@@ -514,6 +589,8 @@ NTSTATUS JsofStart(_In_ PDEVICE_OBJECT Pdo)
             g_irqreg = NT_SUCCESS(is);
             if (!g_irqreg) {
                 g_irqbar = NULL;
+            } else {
+                ipc_irq_set(ctx, TRUE);
             }
         } else {
             JsofRegSetULong(ctx, L"IrqRegStatus", (ULONG)STATUS_NOT_SUPPORTED);
@@ -935,11 +1012,13 @@ static VOID drop_streams_nodsp(PJSOF_CONTEXT ctx)
 /* Boot the DSP, send the pipelines, and re-create the saved streams if requested. */
 static NTSTATUS boot_and_restore_locked(PJSOF_CONTEXT ctx, BOOLEAN restore)
 {
+    ipc_irq_set(ctx, FALSE);
     NTSTATUS status = JsofBootDsp(ctx);
     if (NT_SUCCESS(status) && !NT_SUCCESS(ctx->MailboxStatus)) {
         status = ctx->MailboxStatus;
     }
     if (NT_SUCCESS(status)) {
+        ipc_irq_set(ctx, TRUE);
         UINT32 sent = 0;
         status = send_pipelines(ctx, &sent);
     }
@@ -976,6 +1055,7 @@ static NTSTATUS recover_locked(PJSOF_CONTEXT ctx, BOOLEAN restore)
 {
     drop_streams_nodsp(ctx);
     InterlockedExchange(&g_ready, 0);
+    ipc_irq_set(ctx, FALSE);
     ctx->DspBooted = TRUE;          /* force JsofShutdownDsp to reset the cores */
     JsofShutdownDsp(ctx);
     NTSTATUS status = boot_and_restore_locked(ctx, restore);
@@ -999,6 +1079,7 @@ VOID JsofPowerDown(VOID)
             release_locked(ctx, ep);  /* keep the saved setup */
         }
         InterlockedExchange(&g_ready, 0);
+        ipc_irq_set(ctx, FALSE);
         JsofShutdownDsp(ctx);
         if (ctx->PowerReferenced) {
             (void)ctx->Bus.SetDSPPowerState(ctx->Bus.Context, PowerDeviceD3);

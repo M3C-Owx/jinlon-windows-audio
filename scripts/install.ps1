@@ -1,4 +1,4 @@
-# Jinlon Windows Audio Driver Installer (v1.0.0)
+# Jinlon Windows Audio Driver Installer
 # Run from an elevated PowerShell. Silent (plays no test sounds).
 $ErrorActionPreference = 'Continue'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -7,7 +7,20 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     throw 'Please run this script as Administrator.'
 }
 
-Write-Host '== 1. Creating System Restore point'
+Write-Host '== 1. Checking Secure Boot & test-signing status'
+try {
+    if (Confirm-SecureBootUEFI) {
+        throw 'Secure Boot is enabled in UEFI. Disable Secure Boot first, then re-run this script (required for test-signed drivers).'
+    }
+} catch [System.PlatformNotSupportedException] {
+    # Legacy BIOS / unsupported query, continue
+}
+
+$bcd = (& bcdedit.exe /enum '{current}' 2>&1) -join "`n"
+$testSigningWasOn = $bcd -match '(?i)testsigning\s+Yes'
+Write-Host ("   testsigning currently active: {0}" -f $testSigningWasOn)
+
+Write-Host '== 2. Creating System Restore point'
 try {
     Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
     Checkpoint-Computer -Description 'Before Jinlon Windows Audio Driver' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
@@ -16,18 +29,20 @@ try {
     Write-Warning "   Skipped restore point: $($_.Exception.Message)"
 }
 
-Write-Host '== 2. Importing test certificate (LocalMachine Root + TrustedPublisher)'
+Write-Host '== 3. Importing test certificate (LocalMachine Root + TrustedPublisher)'
 $cer = Join-Path $here 'jinlon-test.cer'
 if (-not (Test-Path $cer)) { throw "Certificate not found: $cer" }
 Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
 
-Write-Host '== 3. Enabling Windows test-signing mode'
-& bcdedit.exe /set '{current}' testsigning on
-if ($LASTEXITCODE -ne 0) { throw 'bcdedit failed (disable Secure Boot in UEFI if enabled).' }
+if (-not $testSigningWasOn) {
+    Write-Host '== 4. Enabling Windows test-signing mode'
+    & bcdedit.exe /set '{current}' testsigning on
+    if ($LASTEXITCODE -ne 0) { throw 'bcdedit failed (make sure Secure Boot is disabled in UEFI).' }
+}
 
-Write-Host '== 4. Installing driver packages (sklhdaudbus, max98357a, rt5682, jinlonaudio)'
-$rebootNeeded = $false
+Write-Host '== 5. Installing driver packages (sklhdaudbus, max98357a, rt5682, jinlonaudio)'
+$rebootNeeded = -not $testSigningWasOn
 foreach ($p in 'sklhdaudbus\sklhdaudbus.inf', 'max98357a\max98357a.inf', 'rt5682\rt5682.inf', 'jinlonaudio\jinlonaudio.inf') {
     $full = Join-Path $here $p
     if (-not (Test-Path $full)) { Write-Warning "   Missing: $p"; continue }
@@ -38,8 +53,11 @@ foreach ($p in 'sklhdaudbus\sklhdaudbus.inf', 'max98357a\max98357a.inf', 'rt5682
 }
 
 Write-Host ''
-if ($rebootNeeded) {
+if (-not $testSigningWasOn) {
+    Write-Host 'Test-signing was just enabled. REBOOT now so Windows loads the drivers.'
+    Write-Host 'If any audio device does not start after reboot, run this script one more time.'
+} elseif ($rebootNeeded) {
     Write-Host 'Done. Please REBOOT your Chromebook to complete installation.'
 } else {
-    Write-Host 'Done. If this is a first-time install, REBOOT so test-signing takes effect.'
+    Write-Host 'Done. Drivers are active (no reboot needed).'
 }
