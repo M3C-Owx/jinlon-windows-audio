@@ -40,6 +40,7 @@ static volatile LONG g_dllRefs = 0;
 static volatile LONG g_liveProfile = 0;       // 0=B&O Stock, 1=B&O+Bass, 2=Movie/Voice, 3=Flat
 static volatile LONG g_liveTrimTenths = 0;    // -60..+30 (-6.0..+3.0 dB)
 static volatile LONG g_liveMicNs = 1;         // 1=ON, 0=OFF
+static volatile LONG g_liveBoardId = 0;       // 0=jinlon, 1=akemi, 2=dragonair, 3=dratini, 4=kindred, 5=kled
 static volatile LONG g_watcherStarted = 0;
 static HANDLE g_watcherStopEvent = nullptr;
 static HANDLE g_watcherThread = nullptr;
@@ -61,6 +62,11 @@ static void ReadLiveConfigFromRegistry() {
         if (RegQueryValueExW(hKey, L"MicNsEnabled", nullptr, &type, reinterpret_cast<BYTE*>(&val), &cb) == ERROR_SUCCESS &&
             type == REG_DWORD) {
             InterlockedExchange(&g_liveMicNs, val ? 1 : 0);
+        }
+        cb = sizeof(val);
+        if (RegQueryValueExW(hKey, L"BoardId", nullptr, &type, reinterpret_cast<BYTE*>(&val), &cb) == ERROR_SUCCESS &&
+            type == REG_DWORD && val < static_cast<DWORD>(jinlon::kNumBoards)) {
+            InterlockedExchange(&g_liveBoardId, static_cast<LONG>(val));
         }
         RegCloseKey(hKey);
     }
@@ -148,13 +154,14 @@ public:
     explicit CJinlonDrcApo(IUnknown* pOuter)
         : inner_(this), outer_(pOuter ? pOuter : &inner_),
           refCount_(1), initialized_(false), locked_(false), bypass_(false),
-          isPcm32_(false), channels_(2), curProfile_(0), curTrimTenths_(0), ftm_(nullptr) {
+          isPcm32_(false), channels_(2), curProfile_(0), curTrimTenths_(0), curBoardId_(0), ftm_(nullptr) {
         InterlockedIncrement(&g_dllRefs);
         EnsureConfigWatcherStarted();
         CoCreateFreeThreadedMarshaler(outer_, &ftm_);
         curProfile_ = InterlockedCompareExchange(&g_liveProfile, 0, 0);
         curTrimTenths_ = InterlockedCompareExchange(&g_liveTrimTenths, 0, 0);
-        drc_.Configure(48000.0f, curProfile_, static_cast<float>(curTrimTenths_) * 0.1f);
+        curBoardId_ = InterlockedCompareExchange(&g_liveBoardId, 0, 0);
+        drc_.Configure(48000.0f, curProfile_, static_cast<float>(curTrimTenths_) * 0.1f, curBoardId_);
     }
 
     ~CJinlonDrcApo() {
@@ -349,7 +356,8 @@ public:
             isPcm32_ = (u.guidFormatType == KSDATAFORMAT_SUBTYPE_PCM);
             curProfile_ = InterlockedCompareExchange(&g_liveProfile, 0, 0);
             curTrimTenths_ = InterlockedCompareExchange(&g_liveTrimTenths, 0, 0);
-            drc_.Configure(u.fFramesPerSecond, curProfile_, static_cast<float>(curTrimTenths_) * 0.1f);
+            curBoardId_ = InterlockedCompareExchange(&g_liveBoardId, 0, 0);
+            drc_.Configure(u.fFramesPerSecond, curProfile_, static_cast<float>(curTrimTenths_) * 0.1f, curBoardId_);
         }
         locked_ = true;
         return S_OK;
@@ -383,13 +391,16 @@ public:
             return;
         }
 
-        // Lock-free check for live profile or master trim changes
+        // Lock-free check for live profile, trim, or board changes
         LONG prof = InterlockedCompareExchange(&g_liveProfile, 0, 0);
         LONG trim = InterlockedCompareExchange(&g_liveTrimTenths, 0, 0);
-        if (prof != curProfile_ || trim != curTrimTenths_) {
+        LONG brd  = InterlockedCompareExchange(&g_liveBoardId, 0, 0);
+        if (prof != curProfile_ || trim != curTrimTenths_ || brd != curBoardId_) {
+            bool boardChanged = (brd != curBoardId_);
             curProfile_ = prof;
             curTrimTenths_ = trim;
-            drc_.ApplyProfile(curProfile_, static_cast<float>(curTrimTenths_) * 0.1f, false);
+            curBoardId_ = brd;
+            drc_.ApplyProfile(curProfile_, static_cast<float>(curTrimTenths_) * 0.1f, curBoardId_, boardChanged);
         }
 
         if (!isPcm32_) {
@@ -466,6 +477,7 @@ private:
     UINT32 channels_;
     LONG curProfile_;
     LONG curTrimTenths_;
+    LONG curBoardId_;
     IUnknown* ftm_;
     jinlon::ThreeBandDrc drc_;
 };

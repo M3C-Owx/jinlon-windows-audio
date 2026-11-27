@@ -6,6 +6,11 @@ Runs directly on the Intel SST DSP using community-signed **Sound Open Firmware 
 
 > **Disclaimer:** This is a **vibecoded** (AI-assisted) community project. **Install at your own risk.** Because this is a kernel-mode driver, bugs can cause a BSOD or bootloop even though it has been tested and is stable on Jinlon (see [Recovery](#recovery) below). If you prefer an officially signed commercial driver without test-signing mode, you can buy CoolStar's driver here: https://coolstar.org/chromebook/windows-install.html (see also https://docs.chrultrabook.com/).
 
+## Supported Boards
+
+- **Hardware-verified:** `jinlon` (HP Elite c1030 Chromebook, Comet Lake i5-10310U, RT5682 + MAX98357A)
+- **Experimental (community-untested):** identical-hardware Comet Lake (`hatch`) siblings with factory ChromeOS `dsp.ini` + `db_at_100` profiles auto-selected from SMBIOS by `install.ps1`: `akemi`, `dragonair`, `dratini`, `kindred`, `kled`. Feedback and test reports are welcome via GitHub Issues.
+
 ## Features
 
 - **Speakers** (MAX98357A on SSP1, pipeline 7): 150 Hz high-pass excursion protection in DSP (`EQ_IIR`) plus a built-in user-mode **Audio Processing Object (`jinlonapo.dll`)** packaged directly in `jinlonaudio.inf` implementing the exact factory ChromeOS Jinlon Bang & Olufsen audio chain (`[drc]` 3-band Linkwitz-Riley 400/1000 Hz compressor -> `[eq2]` 8-stage stereo speaker EQ -> `-4.5 dB` `db_at_100` master trim + safety limiter). Supports 4 live speaker profiles (`B&O Stock`, `B&O + Bass`, `Movie / Voice`, `Flat`) and live master trim (`-6.0` to `+3.0 dB`), optimized with 8-sample control-rate blocks for crackle-free playback on battery.

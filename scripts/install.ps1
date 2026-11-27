@@ -52,7 +52,7 @@ foreach ($p in 'sklhdaudbus\sklhdaudbus.inf', 'max98357a\max98357a.inf', 'rt5682
     if ($LASTEXITCODE -eq 3010) { $rebootNeeded = $true }
 }
 
-# Unlock HKLM:\SOFTWARE\JinlonAudio for standard users so JinlonAudioTray.exe works without Admin
+# Unlock HKLM:\SOFTWARE\JinlonAudio for standard users and auto-detect Hatch board from SMBIOS
 try {
     $jp = 'HKLM:\SOFTWARE\JinlonAudio'
     if (-not (Test-Path $jp)) { New-Item -Path $jp -Force | Out-Null }
@@ -60,6 +60,16 @@ try {
     $rule = New-Object System.Security.AccessControl.RegistryAccessRule('BUILTIN\Users','SetValue,CreateSubKey,ReadKey','ContainerInherit,ObjectInherit','None','Allow')
     $acl.SetAccessRule($rule)
     Set-Acl $jp $acl
+
+    $smbios = ((Get-CimInstance Win32_ComputerSystemProduct -ErrorAction SilentlyContinue).Name + ' ' +
+               (Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue).Product).ToLowerInvariant()
+    $boardMap = [ordered]@{ jinlon = 0; akemi = 1; dragonair = 2; dratini = 3; kindred = 4; kled = 5 }
+    $detected = 0; $detectedName = 'jinlon (default)'
+    foreach ($k in $boardMap.Keys) {
+        if ($smbios -match $k) { $detected = $boardMap[$k]; $detectedName = $k; break }
+    }
+    Set-ItemProperty -Path $jp -Name 'BoardId' -Value ([uint32]$detected) -Type DWord
+    Write-Host "   Speaker board profile: $detectedName (BoardId=$detected)"
 } catch {}
 
 Write-Host ''

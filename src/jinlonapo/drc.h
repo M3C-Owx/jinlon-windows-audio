@@ -1,11 +1,12 @@
 /*
- * drc.h - Exact ChromeOS Bang & Olufsen (HP Elite c1030 / Jinlon) Speaker DSP Chain
- * with live selectable profiles (B&O Stock, B&O + Bass, Movie/Voice, Flat) and trim.
+ * drc.h - Exact ChromeOS CRAS Speaker DSP Chain for Comet Lake (Hatch) Chromebooks
+ * Supports Jinlon (verified) + identical-hardware Hatch siblings (akemi, dragonair,
+ * dratini, kindred, kled) via boards.h, plus live profiles & master trim.
  *
  * Optimized for ultra-low CPU on battery (400-800 MHz SpeedShift):
  *   - 8-sample control-rate envelope detection (8x fewer log10f/powf calls)
  *   - Zero-transcendental linear brickwall safety limiter
- *   - Bypassed biquads skipped in hot loop
+ *   - Exact active EQ stage count per channel
  *
  * Zero heap allocations, real-time safe for audiodg.exe APOProcess.
  */
@@ -13,14 +14,15 @@
 
 #include <cmath>
 #include <cstring>
+#include "boards.h"
 
 namespace jinlon {
 
 static constexpr float kPi = 3.14159265358979323846f;
 
 enum SpeakerProfile : int {
-    kProfileBoStock = 0,   // Exact ChromeOS Jinlon B&O 1:1
-    kProfileBoBass  = 1,   // B&O + psychoacoustic sub-bass harmonics & warmth
+    kProfileBoStock = 0,   // Exact ChromeOS factory tuning (1:1 from dsp.ini)
+    kProfileBoBass  = 1,   // Factory tuning + psychoacoustic sub-bass harmonics & warmth
     kProfileVoice   = 2,   // Movie / Voice (dialogue boost + gentle DRC makeup)
     kProfileFlat    = 3,   // Bypass APO (only 150 Hz DSP HPF active)
 };
@@ -60,6 +62,7 @@ struct Biquad {
     }
 
     void SetPeaking(float fs, float fc, float q, float gainDb) {
+        if (q < 0.1f) q = 0.70710678f;
         float A = powf(10.0f, gainDb / 40.0f);
         float w0 = 2.0f * kPi * fc / fs;
         float c = cosf(w0), s = sinf(w0);
@@ -72,11 +75,28 @@ struct Biquad {
         a2 = (1.0f - alpha / A) / a0;
     }
 
+    void SetLowShelf(float fs, float fc, float q, float gainDb) {
+        float A = powf(10.0f, gainDb / 40.0f);
+        float w0 = 2.0f * kPi * fc / fs;
+        float c = cosf(w0), s = sinf(w0);
+        float slope = (q > 0.1f) ? q : 1.0f;
+        float alpha = 0.5f * s * sqrtf((A + 1.0f / A) * (1.0f / slope - 1.0f) + 2.0f);
+        if (!(alpha > 0.0f)) alpha = s / 1.41421356f;
+        float twoSqrtAAlpha = 2.0f * sqrtf(A) * alpha;
+        float a0 = (A + 1.0f) + (A - 1.0f) * c + twoSqrtAAlpha;
+        b0 = (A * ((A + 1.0f) - (A - 1.0f) * c + twoSqrtAAlpha)) / a0;
+        b1 = (2.0f * A * ((A - 1.0f) - (A + 1.0f) * c)) / a0;
+        b2 = (A * ((A + 1.0f) - (A - 1.0f) * c - twoSqrtAAlpha)) / a0;
+        a1 = (-2.0f * ((A - 1.0f) + (A + 1.0f) * c)) / a0;
+        a2 = ((A + 1.0f) + (A - 1.0f) * c - twoSqrtAAlpha) / a0;
+    }
+
     void SetHighShelf(float fs, float fc, float q, float gainDb) {
         float A = powf(10.0f, gainDb / 40.0f);
         float w0 = 2.0f * kPi * fc / fs;
         float c = cosf(w0), s = sinf(w0);
-        float alpha = s / (2.0f * q);
+        float qq = (q > 0.1f) ? q : 0.70710678f;
+        float alpha = s / (2.0f * qq);
         float twoSqrtAAlpha = 2.0f * sqrtf(A) * alpha;
         float a0 = (A + 1.0f) - (A - 1.0f) * c + twoSqrtAAlpha;
         b0 = (A * ((A + 1.0f) + (A - 1.0f) * c + twoSqrtAAlpha)) / a0;
@@ -84,6 +104,22 @@ struct Biquad {
         b2 = (A * ((A + 1.0f) + (A - 1.0f) * c - twoSqrtAAlpha)) / a0;
         a1 = (2.0f * ((A - 1.0f) - (A + 1.0f) * c)) / a0;
         a2 = ((A + 1.0f) - (A - 1.0f) * c - twoSqrtAAlpha) / a0;
+    }
+
+    void SetFromStage(float fs, const BoardEqStage& st) {
+        // Clamp cutoff safely below Nyquist
+        float fc = st.freq;
+        float maxFc = fs * 0.45f;
+        if (fc < 20.0f) fc = 20.0f;
+        if (fc > maxFc) fc = maxFc;
+        switch (st.type) {
+        case 1: SetLowpass(fs, fc); break;
+        case 2: SetHighpass(fs, fc); break;
+        case 4: SetLowShelf(fs, fc, st.q, st.gainDb); break;
+        case 5: SetHighShelf(fs, fc, st.q, st.gainDb); break;
+        case 6: SetPeaking(fs, fc, st.q, st.gainDb); break;
+        default: SetBypass(); break;
+        }
     }
 
     inline float Process(float x) {
@@ -104,7 +140,6 @@ struct LR4Filter {
     inline float Process(float x) { return s2.Process(s1.Process(x)); }
 };
 
-// Control-rate (per 8 samples) ChromeOS CRAS band compressor
 struct CrasBandCompressor {
     float threshDb = -20.0f;
     float kneeDb = 6.0f;
@@ -159,7 +194,6 @@ struct CrasBandCompressor {
     }
 };
 
-// Zero-transcendental linear peak limiter (-1.0 dBFS = 0.89125)
 struct FastLimiter {
     float ceiling = 0.89125f;
     float releaseCoeff = 0.99948f;
@@ -176,7 +210,7 @@ struct FastLimiter {
     inline float ComputeGain(float l, float r) {
         float p = fmaxf(fabsf(l), fabsf(r));
         if (p > env) {
-            env = p; // instant attack
+            env = p;
         } else {
             env *= releaseCoeff;
             if (env < 1e-12f) env = 0.0f;
@@ -187,17 +221,21 @@ struct FastLimiter {
 
 class ThreeBandDrc {
 public:
-    void Configure(float fs, int profile = kProfileBoStock, float trimDb = 0.0f) {
+    void Configure(float fs, int profile = kProfileBoStock, float trimDb = 0.0f, int boardId = 0) {
         fs_ = fs;
-        ApplyProfile(profile, trimDb, true);
+        ApplyProfile(profile, trimDb, boardId, true);
     }
 
-    void ApplyProfile(int profile, float trimDb, bool resetState = false) {
+    void ApplyProfile(int profile, float trimDb, int boardId = 0, bool resetState = false) {
         if (profile < kProfileBoStock || profile > kProfileFlat) profile = kProfileBoStock;
         if (trimDb < -6.0f) trimDb = -6.0f;
         if (trimDb > 3.0f) trimDb = 3.0f;
+        if (boardId < 0 || boardId >= kNumBoards) boardId = 0;
+
         profile_ = profile;
         trimDb_ = trimDb;
+        boardId_ = boardId;
+        const BoardProfile& bp = kBoards[boardId_];
 
         subHp_.SetHighpass(fs_, 45.0f);
         subLp_.SetLowpass(fs_, 130.0f);
@@ -205,31 +243,28 @@ public:
         harmLp_.SetLowpass(fs_, 320.0f);
 
         for (int ch = 0; ch < 2; ch++) {
-            lpLow_[ch].SetLowpass(fs_, 400.0f);
-            hpLow_[ch].SetHighpass(fs_, 400.0f);
-            lpMid_[ch].SetLowpass(fs_, 1000.0f);
-            hpHigh_[ch].SetHighpass(fs_, 1000.0f);
+            lpLow_[ch].SetLowpass(fs_, bp.fLowMid);
+            hpLow_[ch].SetHighpass(fs_, bp.fLowMid);
+            lpMid_[ch].SetLowpass(fs_, bp.fMidHigh);
+            hpHigh_[ch].SetHighpass(fs_, bp.fMidHigh);
         }
 
         float autoMakeup = (profile_ == kProfileVoice) ? 3.5f : 0.0f;
-        float b0Boost = (profile_ == kProfileBoBass) ? 3.5f : 2.0f;
-        float b1Boost = (profile_ == kProfileVoice)  ? 0.5f : -1.0f;
-        float b2Boost = (profile_ == kProfileVoice)  ? 1.5f : 0.5f;
+        float b0Add = (profile_ == kProfileBoBass) ? 1.5f : 0.0f;
+        float b1Add = (profile_ == kProfileVoice)  ? 1.5f : 0.0f;
+        float b2Add = (profile_ == kProfileVoice)  ? 1.0f : 0.0f;
 
-        band_[0].Configure(fs_, -14.0f,  3.0f, 20.0f, 0.001f, 0.10f, b0Boost, autoMakeup, 8.0f);
-        band_[1].Configure(fs_, -22.0f, 30.0f,  6.0f, 0.003f, 0.25f, b1Boost, autoMakeup, 8.0f);
-        band_[2].Configure(fs_, -28.0f, 30.0f,  4.0f, 0.003f, 0.25f, b2Boost, autoMakeup, 8.0f);
+        band_[0].Configure(fs_, bp.drc[0].threshDb, bp.drc[0].kneeDb, bp.drc[0].ratio,
+            bp.drc[0].attackSec, bp.drc[0].releaseSec, bp.drc[0].boostDb + b0Add, autoMakeup, 8.0f);
+        band_[1].Configure(fs_, bp.drc[1].threshDb, bp.drc[1].kneeDb, bp.drc[1].ratio,
+            bp.drc[1].attackSec, bp.drc[1].releaseSec, bp.drc[1].boostDb + b1Add, autoMakeup, 8.0f);
+        band_[2].Configure(fs_, bp.drc[2].threshDb, bp.drc[2].kneeDb, bp.drc[2].ratio,
+            bp.drc[2].attackSec, bp.drc[2].releaseSec, bp.drc[2].boostDb + b2Add, autoMakeup, 8.0f);
 
-        for (int ch = 0; ch < 2; ch++) {
-            eq_[ch][0].SetHighpass(fs_, 150.0f);
-            eq_[ch][1].SetPeaking(fs_,   590.0f, 2.0f, -3.2f);
-            eq_[ch][2].SetPeaking(fs_,  2800.0f, 2.0f, -6.0f);
-            eq_[ch][3].SetPeaking(fs_,  6750.0f, 1.8f,  2.1f);
-            eq_[ch][4].SetPeaking(fs_, 10700.0f, 2.0f, -3.7f);
-            eq_[ch][5].SetPeaking(fs_,  1870.0f, 5.0f, -9.0f);
-            eq_[ch][6].SetPeaking(fs_,   850.0f, 3.5f, -3.8f);
-        }
-        eqLeftShelf_.SetHighShelf(fs_, 4800.0f, 1.0f, 1.5f);
+        numEqL_ = bp.numEqL;
+        numEqR_ = bp.numEqR;
+        for (int s = 0; s < numEqL_; s++) eqL_[s].SetFromStage(fs_, bp.eqL[s]);
+        for (int s = 0; s < numEqR_; s++) eqR_[s].SetFromStage(fs_, bp.eqR[s]);
 
         useAccent_ = false;
         if (profile_ == kProfileBoBass) {
@@ -240,7 +275,7 @@ public:
             useAccent_ = true;
         }
 
-        masterTrimLin_ = powf(10.0f, (-4.5f + trimDb_) / 20.0f);
+        masterTrimLin_ = powf(10.0f, (bp.dbAt100 + trimDb_) / 20.0f);
         limiter_.Configure(fs_, 0.89125f, 0.04f);
 
         if (resetState) Reset();
@@ -251,15 +286,14 @@ public:
         subLp_.Reset();
         harmHp_.Reset();
         harmLp_.Reset();
-        eqLeftShelf_.Reset();
         for (int ch = 0; ch < 2; ch++) {
             lpLow_[ch].Reset();
             hpLow_[ch].Reset();
             lpMid_[ch].Reset();
             hpHigh_[ch].Reset();
             accentEq_[ch].Reset();
-            for (int s = 0; s < 7; s++) eq_[ch][s].Reset();
         }
+        for (int s = 0; s < 10; s++) { eqL_[s].Reset(); eqR_[s].Reset(); }
         for (int b = 0; b < 3; b++) band_[b].Reset();
         limiter_.Reset();
     }
@@ -278,7 +312,6 @@ public:
         const bool useBassHarm = (profile_ == kProfileBoBass);
         const bool useAcc = useAccent_;
 
-        // Process in 8-frame control-rate blocks (8x fewer log10f/powf calls!)
         unsigned int pos = 0;
         while (pos < frames) {
             unsigned int blk = (frames - pos >= 8) ? 8 : (frames - pos);
@@ -324,12 +357,8 @@ public:
                 float outL = lowL[k] * g0 + midL[k] * g1 + hiL[k] * g2;
                 float outR = lowR[k] * g0 + midR[k] * g1 + hiR[k] * g2;
 
-                // Exact ChromeOS [eq2] (7 shared stages + left 4800 Hz shelf)
-                for (int s = 0; s < 7; s++) {
-                    outL = eq_[0][s].Process(outL);
-                    outR = eq_[1][s].Process(outR);
-                }
-                outL = eqLeftShelf_.Process(outL);
+                for (int s = 0; s < numEqL_; s++) outL = eqL_[s].Process(outL);
+                for (int s = 0; s < numEqR_; s++) outR = eqR_[s].Process(outR);
 
                 if (useAcc) {
                     outL = accentEq_[0].Process(outL);
@@ -357,13 +386,14 @@ public:
 private:
     float fs_ = 48000.0f;
     int profile_ = kProfileBoStock;
+    int boardId_ = 0;
     float trimDb_ = 0.0f;
     bool useAccent_ = false;
+    int numEqL_ = 0, numEqR_ = 0;
     Biquad subHp_, subLp_, harmHp_, harmLp_;
     LR4Filter lpLow_[2], hpLow_[2], lpMid_[2], hpHigh_[2];
     CrasBandCompressor band_[3];
-    Biquad eq_[2][7];
-    Biquad eqLeftShelf_;
+    Biquad eqL_[10], eqR_[10];
     Biquad accentEq_[2];
     float masterTrimLin_ = 0.59566f;
     FastLimiter limiter_;
