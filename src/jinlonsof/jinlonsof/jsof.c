@@ -84,7 +84,28 @@ static KEVENT g_ipcevent;
 static volatile LONG g_ipcirqon;
 static volatile LONG g_ipcirqcount;
 static BOOLEAN g_irqreg;
+static BOOLEAN g_timerResActive;
 static VOID reg_ep(PJSOF_CONTEXT ctx, ULONG ep, PCWSTR name, ULONG value);
+
+/* Keep 1 ms timer resolution while any stream is active (prevents deep C-state underrun
+ * crackles on battery), and release immediately when all streams stop so idle power stays low. */
+static VOID update_timer_res_locked(VOID)
+{
+    BOOLEAN any = FALSE;
+    for (ULONG i = 0; i < JSOF_EP_COUNT; i++) {
+        if (g_ep[i].DmaRunning) {
+            any = TRUE;
+            break;
+        }
+    }
+    if (any && !g_timerResActive) {
+        (void)ExSetTimerResolution(10000, TRUE);
+        g_timerResActive = TRUE;
+    } else if (!any && g_timerResActive) {
+        (void)ExSetTimerResolution(0, FALSE);
+        g_timerResActive = FALSE;
+    }
+}
 
 BOOLEAN JsofIpcIrqActive(VOID)
 {
@@ -515,6 +536,10 @@ static NTSTATUS start_locked(PJSOF_CONTEXT ctx)
 
 static VOID free_ctx(PJSOF_CONTEXT ctx)
 {
+    if (g_timerResActive) {
+        (void)ExSetTimerResolution(0, FALSE);
+        g_timerResActive = FALSE;
+    }
     ipc_irq_set(ctx, FALSE);
     if (g_irqreg) {
         g_irqbar = NULL;
@@ -924,6 +949,7 @@ NTSTATUS JsofEpStart(_In_ ULONG ep)
             status = stream_cmd(ctx, ep, SOF_IPC_STREAM_TRIG_START);
             if (NT_SUCCESS(status)) {
                 e->IpcRunning = TRUE;
+                update_timer_res_locked();
                 break;
             }
             irq_disarm(ep);
@@ -957,6 +983,7 @@ static VOID stop_locked(PJSOF_CONTEXT ctx, ULONG ep)
         ctx->Bus.TriggerDSP(ctx->Bus.Context, e->Stream, FALSE);
         e->DmaRunning = FALSE;
     }
+    update_timer_res_locked();
     codec(ctx, ep, FALSE);
 }
 
@@ -1007,6 +1034,7 @@ static VOID drop_streams_nodsp(PJSOF_CONTEXT ctx)
         e->Prepared = FALSE;
         free_host_stream(ctx, e);
     }
+    update_timer_res_locked();
 }
 
 /* Boot the DSP, send the pipelines, and re-create the saved streams if requested. */

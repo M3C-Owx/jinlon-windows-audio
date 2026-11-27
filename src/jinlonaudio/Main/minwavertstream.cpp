@@ -505,7 +505,7 @@ NTSTATUS CMiniportWaveRTStream::AllocateBufferWithNotification
     {
         return STATUS_INVALID_BUFFER_SIZE;
     }
-    
+
     if (!m_bCapture && (!g_DoNotCreateDataFiles))
     {
         NTSTATUS ntStatus;
@@ -705,9 +705,11 @@ VOID CMiniportWaveRTStream::GetHWLatency
 
     ASSERT(Latency_);
 
+    // jinlon: report the real HDA + SOF host DMA pre-fetch cushion (~4 ms at 48 kHz / 2 ch / 32-bit)
+    // so Windows Audiosrv keeps a safe write margin ahead of DPIB (especially on battery / deep C-states).
     Latency_->ChipsetDelay = 0;
     Latency_->CodecDelay = 0;
-    Latency_->FifoSize = 0;
+    Latency_->FifoSize = 1536;
 }
 
 //=============================================================================
