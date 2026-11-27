@@ -6,10 +6,19 @@ Uses Intel's community-signed Sound Open Firmware (SOF 2.2.0) directly on the bu
 
 > **Disclaimer:** This is a vibecoded (AI-assisted) community project. Install at your own risk. Kernel drivers can cause a BSOD if something goes wrong (see Recovery below). If you want an officially signed commercial driver without test-signing mode, use CoolStar's driver: https://coolstar.org/chromebook/windows-install.html
 
-## Supported Boards
+## Supported Models
 
-- **Tested and verified:** `jinlon` (HP Elite c1030 Chromebook, Comet Lake i5-10310U)
-- **Experimental (untested):** same-hardware Comet Lake (`hatch`) boards with factory ChromeOS speaker profiles auto-selected during install: `akemi`, `dragonair`, `dratini`, `kindred`, `kled`. Feedback via Issues is welcome.
+**Tested and verified:**
+- **HP Elite c1030 Chromebook** (`jinlon`)
+
+**Experimental (untested, same Comet Lake RT5682 + MAX98357A audio hardware, factory ChromeOS speaker profile auto-selected during install):**
+- **Lenovo IdeaPad Flex 5 Chromebook 13"** (`akemi`)
+- **HP Chromebook x360 14c** (`dragonair`)
+- **HP Pro c640 Chromebook** (`dratini`)
+- **Acer Chromebook 712 (C871)** (`kindred`)
+- **Acer Chromebook Spin 713 (CP713-2W)** (`kled`)
+
+Feedback and test reports for experimental models are welcome via GitHub Issues.
 
 ## What Works
 
