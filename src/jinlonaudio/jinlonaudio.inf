@@ -9,7 +9,7 @@ Signature   = "$Windows NT$"
 Class       = MEDIA
 Provider    = %ProviderName%
 ClassGUID   = {4d36e96c-e325-11ce-bfc1-08002be10318}
-DriverVer   = 11/27/2026,1.2.2.0
+DriverVer   = 11/27/2026,1.3.2.0
 CatalogFile = jinlonaudio.cat
 PnpLockDown = 1
 
@@ -76,6 +76,22 @@ HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"MaxOutputConnections
 HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"MaxInstances",0x00010001,0xffffffff
 HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"NumAPOInterfaces",0x00010001,1
 HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"APOInterface0",,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
+; Register Jinlon Built-in DMIC Noise Suppression APO (same jinlonapo.dll)
+HKCR,CLSID\%JINLON_MIC_APO_CLSID%,,,%JINLON_MIC_APO_FriendlyName%
+HKCR,CLSID\%JINLON_MIC_APO_CLSID%\InprocServer32,,,%13%\jinlonapo.dll
+HKCR,CLSID\%JINLON_MIC_APO_CLSID%\InprocServer32,"ThreadingModel",,"Both"
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"FriendlyName",,%JINLON_MIC_APO_FriendlyName%
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"Copyright",,"Jinlon Windows Audio Contributors"
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"MajorVersion",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"MinorVersion",0x00010001,0
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"Flags",0x00010001,0x0000000d
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"MinInputConnections",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"MaxInputConnections",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"MinOutputConnections",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"MaxOutputConnections",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"MaxInstances",0x00010001,0xffffffff
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"NumAPOInterfaces",0x00010001,1
+HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"APOInterface0",,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
 
 [JINLON.I.WaveSpeaker]
 AddReg = JINLON.I.WaveSpeaker.AddReg
@@ -121,6 +137,11 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%JINLON.TopologyDmic.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+; Built-in DMIC 4-band Adaptive Noise Suppression APO (bypassable via Disable all enhancements or Tray)
+HKR,FX\0,%PKEY_ItemNameDisplay%,,%JINLON_MIC_APO_FriendlyName%
+HKR,FX\0,%PKEY_FX_ModeEffectClsid%,,%JINLON_MIC_APO_CLSID%
+HKR,FX\0,%PKEY_FX_Association%,,%KSNODETYPE_ANY%
+HKR,FX\0,%PKEY_MFX_ProcessingModes_Supported_For_Streaming%,0x00010000,%AUDIO_SIGNALPROCESSINGMODE_DEFAULT%,%AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS%,%AUDIO_SIGNALPROCESSINGMODE_SPEECH%
 
 [JINLON.I.WaveHeadsetMic]
 AddReg = JINLON.I.WaveHeadsetMic.AddReg
@@ -233,12 +254,16 @@ PKEY_SFX_ProcessingModes_Supported_For_Streaming = "{D3993A3F-99C2-4402-B5EC-A92
 PKEY_MFX_ProcessingModes_Supported_For_Streaming = "{D3993A3F-99C2-4402-B5EC-A92A0367664B},6"
 PKEY_EFX_ProcessingModes_Supported_For_Streaming = "{D3993A3F-99C2-4402-B5EC-A92A0367664B},7"
 AUDIO_SIGNALPROCESSINGMODE_DEFAULT           = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
+AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS    = "{98951333-B9CD-48B1-A0A3-FF40682D73F7}"
+AUDIO_SIGNALPROCESSINGMODE_SPEECH            = "{FC1CFC9B-B9D6-4CFA-B5E0-4BB2166878B2}"
 FX_UI_CLSID                                  = "{5860E1C5-F95C-4a7a-8EC8-8AEF24F379A1}"
 FX_STREAM_CLSID                              = "{62dc1a93-ae24-464c-a43e-452f824c4250}"
 FX_MODE_CLSID                                = "{637c490d-eee3-4c0a-973f-371958802da2}"
 FX_FriendlyName                              = "Microsoft Audio Home Theater Effects"
 JINLON_APO_CLSID                             = "{7A4C8F21-9E3B-4D12-B65A-3C8E1D2F4A90}"
 JINLON_APO_FriendlyName                      = "Jinlon Speaker DRC APO"
+JINLON_MIC_APO_CLSID                         = "{8B5D9E32-1F4C-4A23-9C7B-4D9F2E3A5B01}"
+JINLON_MIC_APO_FriendlyName                  = "Jinlon Mic Noise Suppression APO"
 ProviderName = "jinlon-dev"
 MfgName      = "jinlon-dev"
 DiskName     = "jinlonaudio Installation Disk"

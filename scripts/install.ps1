@@ -52,6 +52,16 @@ foreach ($p in 'sklhdaudbus\sklhdaudbus.inf', 'max98357a\max98357a.inf', 'rt5682
     if ($LASTEXITCODE -eq 3010) { $rebootNeeded = $true }
 }
 
+# Unlock HKLM:\SOFTWARE\JinlonAudio for standard users so JinlonAudioTray.exe works without Admin
+try {
+    $jp = 'HKLM:\SOFTWARE\JinlonAudio'
+    if (-not (Test-Path $jp)) { New-Item -Path $jp -Force | Out-Null }
+    $acl = Get-Acl $jp
+    $rule = New-Object System.Security.AccessControl.RegistryAccessRule('BUILTIN\Users','SetValue,CreateSubKey,ReadKey','ContainerInherit,ObjectInherit','None','Allow')
+    $acl.SetAccessRule($rule)
+    Set-Acl $jp $acl
+} catch {}
+
 Write-Host ''
 if (-not $testSigningWasOn) {
     Write-Host 'Test-signing was just enabled. REBOOT now so Windows loads the drivers.'
