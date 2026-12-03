@@ -4,7 +4,10 @@ Free, open-source Windows 10/11 audio driver for the **HP Elite c1030 Chromebook
 
 Runs directly on the Intel SST DSP using community-signed Sound Open Firmware (SOF 2.2.0). No paid drivers required.
 
-> **Disclaimer:** This is a vibecoded (AI-assisted) community project. **Install at your own risk.** Because this is a kernel-mode driver, bugs can cause a BSOD if something goes wrong (see Recovery below). If you prefer an officially signed commercial driver without test-signing mode, use CoolStar's driver: https://coolstar.org/chromebook/windows-install.html (see also https://docs.chrultrabook.com/).
+> **Disclaimer:** This is a vibecoded (AI-assisted) community project. **Install at your own risk.** Because this is a kernel-mode driver, bugs can cause a BSOD if something goes wrong (see Recovery below). If you need a driver that works without test-signing mode, take a look at CoolStar's commercial driver (reportedly signed; not tested by this project): https://coolstar.org/chromebook/windows-install.html (see also https://docs.chrultrabook.com/).
+
+> [!CAUTION]
+> **Games with anti-cheat may not work.** This driver requires Windows test-signing mode, and while it's on, many games with anti-cheat (e.g. **Roblox**) refuse to start. This can't be fixed in the driver. Read [Known Limitations](#known-limitations) before installing if you play online games.
 
 ## Supported Models
 
@@ -31,6 +34,12 @@ Experimental models share the same Comet Lake RT5682 + MAX98357A audio hardware 
 
 Requires Windows **test-signing mode** (the installer enables it for you, so Secure Boot must be disabled in UEFI).
 
+> [!CAUTION]
+> While test-signing mode is on, many games with anti-cheat (e.g. Roblox) will not start. See [Known Limitations](#known-limitations).
+
+> [!NOTE]
+> Test-signing mode also shows a **"Test Mode"** watermark in the bottom-right corner of the desktop. This is normal. To hide it, you can use [Universal Watermark Disabler (UWD)](https://winaero.com/download-universal-watermark-disabler/), a third-party tool (use at your own risk). UWD only hides the text: Windows stays in test-signing mode, so games with anti-cheat still won't work.
+
 1. Download and extract the latest `jinlon-windows-audio-*.zip` from **Releases**.
 2. Right-click **`install.cmd`** and select **Run as administrator**.
    *(No need to change PowerShell ExecutionPolicy. The installer checks Secure Boot, creates a System Restore point, imports the test certificate, enables test-signing, detects your Chromebook board, and installs all 4 drivers silently without playing test sounds.)*
@@ -38,6 +47,39 @@ Requires Windows **test-signing mode** (the installer enables it for you, so Sec
 4. *(Optional)* Run `JinlonAudioTray.exe` for the system tray controls.
 
 To uninstall everything and disable test-signing, right-click **`uninstall.cmd`** and select **Run as administrator**.
+
+## Known Limitations
+
+### Many games with anti-cheat don't work
+
+This driver is test-signed, not signed by Microsoft, so Windows only loads it while **test-signing mode** is on. Many anti-cheat systems refuse to run in that mode, so affected games won't start or close right after launch. This affects kernel-level anti-cheats as well as some user-mode ones, because Windows reports test-signing mode to normal processes too. For example:
+
+- **Roblox** (Hyperion/Byfron, user-mode) shows: *"Critical system files are missing or damaged. Please repair or reset your Windows installation."*
+- Games protected by **BattlEye** (kernel-level) report that test-signing mode is not supported.
+- Other anti-cheats, especially kernel-level ones, are likely affected too. Some games also require Secure Boot, which must stay disabled for test-signing mode.
+
+This comes from test-signing mode itself, not from a bug in the driver, so it can't be fixed on the driver side:
+
+- **Signing isn't an option.** Only Microsoft can sign kernel drivers for normal use, through the Hardware Dev Center. That requires an EV code-signing certificate, which is only issued to registered businesses and costs a few hundred dollars per year. That isn't realistic for a free hobby project.
+- **There's no other install method.** Every way of loading an unsigned driver (e.g. disabling driver signature enforcement at boot) affects the whole system and is just as visible to anti-cheat software.
+- **No anti-cheat bypass.** Hiding test-signing mode from anti-cheat software is what cheat loaders do. This project won't support it, and trying could get your game account banned.
+
+### What you can do
+
+- **Turn test-signing off while gaming.** Games will work, but this driver won't load (Device Manager shows Code 52), so the built-in speakers and mics stay silent. A USB or Bluetooth headset still works because it uses its own signed drivers. Run in an elevated Command Prompt, then reboot:
+
+  ```cmd
+  bcdedit /set testsigning off
+  ```
+
+  To get built-in audio back, run this and reboot:
+
+  ```cmd
+  bcdedit /set testsigning on
+  ```
+
+  Games that also require Secure Boot need it re-enabled in UEFI as well, and disabled again before switching back.
+- **Use a signed driver instead.** If you play these games regularly, a Microsoft-signed driver is the only clean solution. CoolStar's commercial driver is reportedly signed and works without test-signing mode. It hasn't been tested by this project, so please check with CoolStar before buying: https://coolstar.org/chromebook/windows-install.html
 
 ---
 
