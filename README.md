@@ -1,5 +1,8 @@
 # Jinlon Windows Audio Driver
 
+[![Build](https://github.com/M3C-Owx/jinlon-windows-audio/actions/workflows/build.yml/badge.svg)](https://github.com/M3C-Owx/jinlon-windows-audio/actions/workflows/build.yml)
+[![CodeQL](https://github.com/M3C-Owx/jinlon-windows-audio/actions/workflows/codeql.yml/badge.svg)](https://github.com/M3C-Owx/jinlon-windows-audio/actions/workflows/codeql.yml)
+
 Free, open-source Windows 10/11 audio driver for the **HP Elite c1030 Chromebook ("Jinlon")** and identical-hardware Comet Lake ("Hatch") Chromebooks running MrChromebox UEFI firmware.
 
 Runs directly on the Intel SST DSP using community-signed Sound Open Firmware (SOF 2.2.0). No paid drivers required.
@@ -60,7 +63,7 @@ This driver is test-signed, not signed by Microsoft, so Windows only loads it wh
 
 This comes from test-signing mode itself, not from a bug in the driver, so it can't be fixed on the driver side:
 
-- **Signing isn't an option.** Only Microsoft can sign kernel drivers for normal use, through the Hardware Dev Center. That requires an EV code-signing certificate, which is only issued to registered businesses and costs a few hundred dollars per year. That isn't realistic for a free hobby project.
+- **Signing is not yet in place.** Only Microsoft can sign kernel drivers for normal use, through the Hardware Dev Center. Current releases are test-signed because an EV code-signing certificate normally requires a registered business and costs a few hundred dollars per year. The project is working toward free open-source signing via OSSign + Microsoft Attestation Signing, which would remove the test-signing requirement once approved.
 - **There's no other install method.** Every way of loading an unsigned driver (e.g. disabling driver signature enforcement at boot) affects the whole system and is just as visible to anti-cheat software.
 - **No anti-cheat bypass.** Hiding test-signing mode from anti-cheat software is what cheat loaders do. This project won't support it, and trying could get your game account banned.
 
@@ -130,14 +133,14 @@ HKLM\SYSTEM\CurrentControlSet\Services\jinlonaudio\Start = 4
 3. Build and test-sign `jinlonapo.dll` and copy it into `src/jinlonaudio/`:
    ```powershell
    cd src\jinlonapo
-   cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cl /nologo /O2 /MT /EHsc /LD /DUNICODE /D_UNICODE /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\um" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\shared" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\ucrt" jinlonapo.cpp /Fe:jinlonapo.dll /link /MANIFEST:NO /DEF:jinlonapo.def /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\um\x64" /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\ucrt\x64" ole32.lib uuid.lib kernel32.lib advapi32.lib'
+   cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cl /nologo /O2 /MT /EHsc /LD /DUNICODE /D_UNICODE /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\um" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\shared" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\ucrt" jinlonapo.cpp /Fe:jinlonapo.dll /link /MANIFEST:NO /DEF:jinlonapo.def /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.10.0.26100.6584\c\um\x64" /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.10.0.26100.6584\c\ucrt\x64" ole32.lib uuid.lib kernel32.lib advapi32.lib'
    signtool sign /v /sha1 <CERT_THUMBPRINT> /fd SHA256 jinlonapo.dll
    Copy-Item jinlonapo.dll ..\jinlonaudio\jinlonapo.dll -Force
    ```
 4. *(Optional)* Build `JinlonAudioTray.exe`:
    ```powershell
    cd src\jinlontray
-   cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cl /nologo /O2 /MT /EHsc /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\um" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\shared" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\ucrt" jinlontray.cpp /Fe:JinlonAudioTray.exe /link /SUBSYSTEM:WINDOWS /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\um\x64" /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\ucrt\x64" user32.lib gdi32.lib shell32.lib advapi32.lib'
+   cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && rc /nologo jinlontray.rc && cl /nologo /O2 /MT /EHsc /DUNICODE /D_UNICODE /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\um" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\shared" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\ucrt" jinlontray.cpp jinlontray.res /Fe:JinlonAudioTray.exe /link /SUBSYSTEM:WINDOWS /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.10.0.26100.6584\c\um\x64" /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.10.0.26100.6584\c\ucrt\x64" user32.lib gdi32.lib shell32.lib advapi32.lib'
    ```
 5. Build each kernel driver for `Release | x64` with MSBuild:
    - `src/sklhdaudbus/sklhdaudbus/sklhdaudbus.vcxproj`
