@@ -16,6 +16,14 @@ jobs:
       WDKVER: 10.0.26100.6584
     steps:
       - uses: actions/checkout@v4
+      - name: Read driver version from jinlonaudio.vcxproj
+        shell: pwsh
+        run: |
+          [xml]$proj = Get-Content src\jinlonaudio\jinlonaudio.vcxproj
+          $ver = ($proj.Project.ItemDefinitionGroup.Inf.TimeStamp | Where-Object { $_ } | Select-Object -First 1).Trim()
+          if (-not $ver) { throw 'Could not read <TimeStamp> version from jinlonaudio.vcxproj' }
+          Write-Host "Detected driver version: v$ver"
+          "VERSION=v$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: microsoft/setup-msbuild@v2
         with:
           msbuild-architecture: x64
@@ -141,20 +149,20 @@ jobs:
       - name: Upload test-signed release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jinlon-windows-audio-test-signed
+          name: jinlon-windows-audio-${{ env.VERSION }}
           path: dist/
           if-no-files-found: error
 
       - name: Upload unsigned attestation artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jinlon-attestation-unsigned
+          name: jinlon-attestation-unsigned-${{ env.VERSION }}
           path: attestation/
           if-no-files-found: error
 
       - name: Upload debug symbols artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jinlon-symbols
+          name: jinlon-symbols-${{ env.VERSION }}
           path: symbols/
           if-no-files-found: error
