@@ -23,6 +23,7 @@ sof-cml.ri      = 222
 
 [SignatureAttributes]
 jinlonaudio.sys = SignatureAttributes.DRM
+jinlonapo.dll   = SignatureAttributes.PETrust
 
 [SignatureAttributes.DRM]
 DRMLevel = 1300

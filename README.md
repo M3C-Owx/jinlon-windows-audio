@@ -130,7 +130,7 @@ HKLM\SYSTEM\CurrentControlSet\Services\jinlonaudio\Start = 4
 3. Build and test-sign `jinlonapo.dll` and copy it into `src/jinlonaudio/`:
    ```powershell
    cd src\jinlonapo
-   cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cl /nologo /O2 /MT /EHsc /LD /DUNICODE /D_UNICODE /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\um" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\shared" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\ucrt" jinlonapo.cpp /Fe:jinlonapo.dll /link /DEF:jinlonapo.def /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\um\x64" /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\ucrt\x64" ole32.lib uuid.lib kernel32.lib advapi32.lib'
+   cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cl /nologo /O2 /MT /EHsc /LD /DUNICODE /D_UNICODE /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\um" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\shared" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\ucrt" jinlonapo.cpp /Fe:jinlonapo.dll /link /MANIFEST:NO /DEF:jinlonapo.def /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\um\x64" /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\ucrt\x64" ole32.lib uuid.lib kernel32.lib advapi32.lib'
    signtool sign /v /sha1 <CERT_THUMBPRINT> /fd SHA256 jinlonapo.dll
    Copy-Item jinlonapo.dll ..\jinlonaudio\jinlonapo.dll -Force
    ```
@@ -140,7 +140,7 @@ HKLM\SYSTEM\CurrentControlSet\Services\jinlonaudio\Start = 4
    cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cl /nologo /O2 /MT /EHsc /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\um" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\shared" /I"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include\10.0.26100.0\ucrt" jinlontray.cpp /Fe:JinlonAudioTray.exe /link /SUBSYSTEM:WINDOWS /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\um\x64" /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Lib\10.0.26100.0\ucrt\x64" user32.lib gdi32.lib shell32.lib advapi32.lib'
    ```
 5. Build each kernel driver for `Release | x64` with MSBuild:
-   - `src/sklhdaudbus/sklhdaudbus.vcxproj`
+   - `src/sklhdaudbus/sklhdaudbus/sklhdaudbus.vcxproj`
    - `src/max98357a/max98357a/max98357a.vcxproj`
    - `src/rt5682/rt5682/rt5682.vcxproj`
    - `src/jinlonaudio/jinlonaudio.vcxproj`
@@ -153,6 +153,12 @@ cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxil
 ```
 
 </details>
+
+## Acknowledgements
+
+- WaveRT stream BSOD hardening fixes (`edbaac8`, `bfa0790`, `7f8fb8a`) ported from [`echoforgeteam-cell/jinlon-windows-audio`](https://github.com/echoforgeteam-cell/jinlon-windows-audio) (with additional IRQL/code-segment and `SetState` fixes).
+- Bus and codec base drivers derived from CoolStar's open-source repositories (`sklhdaudbus`, `max98357a`, `rt5682`).
+- DSP firmware and topology provided by the Sound Open Firmware (SOF) Project.
 
 ## License
 

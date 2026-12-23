@@ -1,0 +1,160 @@
+name: build
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      WDKVER: 10.0.26100.6584
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+
+      - name: Install SDK + WDK (NuGet, where src/Directory.Build.props expects them)
+        shell: pwsh
+        run: |
+          foreach ($p in 'Microsoft.Windows.SDK.CPP', 'Microsoft.Windows.SDK.CPP.x64', 'Microsoft.Windows.WDK.x64') {
+            nuget install $p -Version $env:WDKVER -OutputDirectory packages -NonInteractive
+            if ($LASTEXITCODE) { throw "nuget failed for $p" }
+          }
+
+      - name: Build APO DLL (jinlonapo.dll)
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cd src\jinlonapo
+          cl /nologo /O2 /MT /EHsc /LD /DUNICODE /D_UNICODE ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\um" ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\shared" ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\ucrt" ^
+            jinlonapo.cpp /Fe:jinlonapo.dll ^
+            /link /MANIFEST:NO /DEF:jinlonapo.def ^
+            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\um\x64" ^
+            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\ucrt\x64" ^
+            ole32.lib uuid.lib kernel32.lib advapi32.lib
+          if errorlevel 1 exit /b 1
+          copy /y jinlonapo.dll ..\jinlonaudio\jinlonapo.dll
+
+      - name: Build tray app (JinlonAudioTray.exe)
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cd src\jinlontray
+          rc /nologo jinlontray.rc
+          if errorlevel 1 exit /b 1
+          cl /nologo /O2 /MT /EHsc /DUNICODE /D_UNICODE ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\um" ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\shared" ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\ucrt" ^
+            jinlontray.cpp jinlontray.res /Fe:JinlonAudioTray.exe ^
+            /link /SUBSYSTEM:WINDOWS ^
+            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\um\x64" ^
+            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\ucrt\x64" ^
+            user32.lib gdi32.lib shell32.lib advapi32.lib
+          if errorlevel 1 exit /b 1
+
+      - name: Build Comet Lake kernel drivers
+        shell: pwsh
+        run: |
+          $binDirs = Get-ChildItem packages -Recurse -Filter stampinf.exe | Sort-Object { $_.FullName -notmatch '\\x64\\' } | Select-Object -ExpandProperty DirectoryName -Unique
+          $env:PATH = ($binDirs -join ';') + ';' + $env:PATH
+          $projects = [ordered]@{
+            sklhdaudbus = 'src/sklhdaudbus/sklhdaudbus/sklhdaudbus.vcxproj'
+            max98357a   = 'src/max98357a/max98357a/max98357a.vcxproj'
+            rt5682      = 'src/rt5682/rt5682/rt5682.vcxproj'
+            jinlonaudio = 'src/jinlonaudio/jinlonaudio.vcxproj'
+          }
+          foreach ($n in $projects.Keys) {
+            msbuild $projects[$n] /m /p:Configuration=Release /p:Platform=x64 `
+              /p:SpectreMitigation=false /p:Driver_SpectreMitigation=false `
+              /p:SignMode=Off /p:EnableInf2cat=false "/p:OutDir=$PWD\out\$n\"
+            if ($LASTEXITCODE) { throw "build failed: $n" }
+          }
+
+      - name: Validate stamped INFs with InfVerif
+        shell: pwsh
+        run: |
+          $infverif = (Get-ChildItem packages -Recurse -Filter infverif.exe | Where-Object FullName -match '\\x64\\' | Select-Object -First 1).FullName
+          if (-not $infverif) { throw 'infverif.exe not found' }
+          foreach ($n in 'sklhdaudbus', 'max98357a', 'rt5682', 'jinlonaudio') {
+            $inf = "out\$n\$n.inf"
+            Write-Host "Validating $inf ..."
+            & $infverif /v $inf
+            if ($LASTEXITCODE) { throw "InfVerif failed: $inf" }
+          }
+
+      - name: Stage unsigned attestation layout and symbols
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force attestation\drivers, symbols | Out-Null
+          foreach ($n in 'sklhdaudbus', 'max98357a', 'rt5682', 'jinlonaudio') {
+            $d = New-Item -ItemType Directory -Force "attestation\drivers\$n"
+            Copy-Item "out\$n\$n.sys", "out\$n\$n.inf" $d
+            if ($n -eq 'jinlonaudio') {
+              Copy-Item src\jinlonsof\firmware\sof-cml.ri, src\jinlonapo\jinlonapo.dll $d
+            }
+          }
+          Copy-Item src\jinlontray\JinlonAudioTray.exe attestation\JinlonAudioTray.exe
+          Copy-Item scripts\*, LICENSE, README.md, THIRD_PARTY_LICENSES.md attestation\
+          Get-ChildItem out -Recurse -Filter *.pdb | Copy-Item -Destination symbols\
+
+      - name: Package and test-sign release ZIP layout
+        shell: pwsh
+        run: |
+          $signtool = (Get-ChildItem packages -Recurse -Filter signtool.exe | Where-Object FullName -match '\\x64\\' | Select-Object -First 1).FullName
+          $inf2cat  = (Get-ChildItem packages -Recurse -Filter Inf2Cat.exe | Select-Object -First 1).FullName
+          if (-not $signtool -or -not $inf2cat) { throw 'signtool or Inf2Cat not found' }
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Jinlon Test' -CertStoreLocation Cert:\CurrentUser\My
+          New-Item -ItemType Directory -Force dist\drivers | Out-Null
+          Export-Certificate -Cert $cert -FilePath dist\jinlon-test.cer | Out-Null
+          function Sign($file) {
+            & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint $file
+            if ($LASTEXITCODE) { throw "signing failed: $file" }
+          }
+          Copy-Item attestation\drivers\* dist\drivers\ -Recurse
+          foreach ($n in 'sklhdaudbus', 'max98357a', 'rt5682', 'jinlonaudio') {
+            $d = "dist\drivers\$n"
+            if ($n -eq 'jinlonaudio') {
+              Sign "$d\jinlonapo.dll"
+            }
+            Sign "$d\$n.sys"
+            & $inf2cat "/driver:$d" /os:10_X64 /uselocaltime
+            if ($LASTEXITCODE) { throw "Inf2Cat failed: $n" }
+            Sign "$d\$n.cat"
+          }
+          Copy-Item attestation\JinlonAudioTray.exe dist\JinlonAudioTray.exe
+          Sign dist\JinlonAudioTray.exe
+          Copy-Item scripts\*, LICENSE, README.md, THIRD_PARTY_LICENSES.md dist\
+
+      - name: Upload test-signed release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jinlon-windows-audio-test-signed
+          path: dist/
+          if-no-files-found: error
+
+      - name: Upload unsigned attestation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jinlon-attestation-unsigned
+          path: attestation/
+          if-no-files-found: error
+
+      - name: Upload debug symbols artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jinlon-symbols
+          path: symbols/
+          if-no-files-found: error

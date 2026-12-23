@@ -1115,6 +1115,7 @@ CMiniportWaveRT::IsFormatSupported
 
         // WAVEFORMATEX VALIDATION
         PWAVEFORMATEX pWaveFormat = reinterpret_cast<PWAVEFORMATEX>(_pDataFormat + 1);
+        if (pWaveFormat->nAvgBytesPerSec == 0) { continue; }
         
         if (pWaveFormat->wFormatTag != WAVE_FORMAT_EXTENSIBLE)
         {
