@@ -357,7 +357,7 @@ typedef struct { int type; double f, q, gain; } eqband;
  * and 0 dB passband gain so it stays loud and open.
  */
 static const eqband EQ_LEFT[] = {
-    /* Pure 150 Hz HPF in DSP for excursion safety; full ChromeOS B&O [drc]->[eq2] runs in jinlonapo.dll */
+    /* Pure 150 Hz HPF in DSP for excursion safety; full ChromeOS [drc]->[eq2] runs in jinlonapo.dll */
     { BQ_HIGHPASS, 150, 0, 0 },
 };
 static const eqband EQ_RIGHT[] = {

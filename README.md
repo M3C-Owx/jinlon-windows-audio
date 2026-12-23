@@ -27,11 +27,11 @@ Experimental models share the same Comet Lake RT5682 + MAX98357A audio hardware 
 
 ## What Works
 
-- **Speakers:** factory ChromeOS Bang & Olufsen EQ + 3-band DRC built into Windows (`jinlonapo.dll`)
+- **Speakers:** factory ChromeOS speaker EQ + 3-band DRC built into Windows (`jinlonapo.dll`)
 - **Headphones:** bit-exact 24-bit/48 kHz output with automatic 3.5 mm jack detection and inline headset buttons (Play/Pause, Vol+, Vol- on CTIA headsets; Play/Pause on Apple 3.5 mm)
 - **Microphones:** built-in 2-mic array with real-time noise suppression, plus headset microphone
 - **Battery & sleep:** DSP powers down to D3 after 10 s of silence, wakes cleanly from sleep, crackle-free on battery and under heavy CPU load
-- **Tray app (`JinlonAudioTray.exe`):** optional lightweight system tray app to switch speaker profiles (`B&O Stock`, `B&O + Bass`, `Movie / Voice`, `Flat`), adjust volume trim, and toggle mic noise suppression live
+- **Tray app (`JinlonAudioTray.exe`):** optional lightweight system tray app to switch speaker profiles (`ChromeOS Stock`, `Stock + Bass`, `Movie / Voice`, `Flat`), adjust volume trim, and toggle mic noise suppression live
 
 ## Install
 
@@ -103,7 +103,7 @@ This comes from test-signing mode itself, not from a bug in the driver, so it ca
   - **Built-in Mic MFX (`{8B5D9E32-1F4C-4A23-9C7B-4D9F2E3A5B01}`):** 4-band zero-latency adaptive noise suppressor active in `DEFAULT`, `COMMUNICATIONS`, and `SPEECH` modes (bypassed in `RAW` mode or via "Disable all enhancements").
 - **Live configuration (`HKLM\SOFTWARE\JinlonAudio`):** watched via `RegNotifyChangeKeyValue` (no service restart required):
   - `BoardId` (`DWORD`): `0=jinlon`, `1=akemi`, `2=dragonair`, `3=dratini`, `4=kindred`, `5=kled`
-  - `Profile` (`DWORD`): `0=B&O Stock`, `1=B&O + Bass`, `2=Movie / Voice`, `3=Flat`
+  - `Profile` (`DWORD`): `0=ChromeOS Stock`, `1=Stock + Bass`, `2=Movie / Voice`, `3=Flat`
   - `TrimDbTenths` (`DWORD`, signed): `-60` to `+30` (`-6.0 dB` to `+3.0 dB`)
   - `MicNsEnabled` (`DWORD`): `1=ON`, `0=OFF`
 
@@ -166,3 +166,5 @@ cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxil
 ## License
 
 Original code is MIT-licensed (`LICENSE`). Third-party open-source components (`SimpleAudioSample`, `sklhdaudbus`, `max98357a`, `rt5682`, SOF firmware) retain their original permissive licenses (`THIRD_PARTY_LICENSES.md`).
+
+All product, hardware, and OS names are trademarks of their respective owners and are used for compatibility reference only. This project is not affiliated with or endorsed by Google, HP, Lenovo, Acer, Intel, Realtek, Maxim, or Microsoft.
