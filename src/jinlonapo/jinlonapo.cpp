@@ -427,7 +427,7 @@ public:
 
         if (in->u32BufferFlags == BUFFER_SILENT || frames == 0) {
             if (out->pBuffer != in->pBuffer && frames > 0) {
-                memset(reinterpret_cast<void*>(out->pBuffer), 0, frames * 2 * sizeof(float));
+                memset(reinterpret_cast<void*>(out->pBuffer), 0, static_cast<size_t>(frames) * 2 * sizeof(float));
             }
             return;
         }
@@ -448,7 +448,7 @@ public:
             float* src = reinterpret_cast<float*>(in->pBuffer);
             float* dst = reinterpret_cast<float*>(out->pBuffer);
             if (dst != src) {
-                memcpy(dst, src, frames * 2 * sizeof(float));
+                memcpy(dst, src, static_cast<size_t>(frames) * 2 * sizeof(float));
             }
             if (!bypass_) {
                 drc_.ProcessStereo(dst, frames);
@@ -458,7 +458,7 @@ public:
             int32_t* dst = reinterpret_cast<int32_t*>(out->pBuffer);
             if (bypass_) {
                 if (dst != src) {
-                    memcpy(dst, src, frames * 2 * sizeof(int32_t));
+                    memcpy(dst, src, static_cast<size_t>(frames) * 2 * sizeof(int32_t));
                 }
                 return;
             }
@@ -724,7 +724,7 @@ public:
 
         if (in->u32BufferFlags == BUFFER_SILENT || frames == 0) {
             if (out->pBuffer != in->pBuffer && frames > 0) {
-                memset(reinterpret_cast<void*>(out->pBuffer), 0, frames * channels_ * sizeof(float));
+                memset(reinterpret_cast<void*>(out->pBuffer), 0, static_cast<size_t>(frames) * channels_ * sizeof(float));
             }
             return;
         }
@@ -734,13 +734,13 @@ public:
         if (!isPcm32_) {
             float* src = reinterpret_cast<float*>(in->pBuffer);
             float* dst = reinterpret_cast<float*>(out->pBuffer);
-            if (dst != src) memcpy(dst, src, frames * channels_ * sizeof(float));
+            if (dst != src) memcpy(dst, src, static_cast<size_t>(frames) * channels_ * sizeof(float));
             if (active) ns_.Process(dst, frames, channels_);
         } else {
             const int32_t* src = reinterpret_cast<const int32_t*>(in->pBuffer);
             int32_t* dst = reinterpret_cast<int32_t*>(out->pBuffer);
             if (!active) {
-                if (dst != src) memcpy(dst, src, frames * channels_ * sizeof(int32_t));
+                if (dst != src) memcpy(dst, src, static_cast<size_t>(frames) * channels_ * sizeof(int32_t));
                 return;
             }
             constexpr float kToFloat = 1.0f / 2147483648.0f;
