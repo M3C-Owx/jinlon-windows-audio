@@ -18,6 +18,10 @@ No proprietary or paid third-party binaries are included.
 ## 3. `src/max98357a/` — Apache License 2.0
 - Derived from `coolstar/max98357a` (Copyright 2022 CoolStar).
 - Built from source for the MAX98357A speaker amplifier.
+- Modifications (v1.0.4):
+  - Serialized `CSAudioEndpointStart`/`Stop` and `WdfDeviceStopIdle`/`ResumeIdle` onto a single
+    `WDFWORKITEM` to prevent unbalanced idle counters and out-of-order GPIO writes.
+  - Unregister callback and flush/delete work item before `GpioTargetDeinitialize` in `OnReleaseHardware`.
 - Full license text: `src/max98357a/LICENSE.txt`.
 
 ## 4. `src/rt5682/` — Apache License 2.0
@@ -32,6 +36,9 @@ No proprietary or paid third-party binaries are included.
     to suppress idle hiss/electrical whine during digital silence.
   - Added `CSAudioEndpointStart`/`Stop` headphone amplifier power management (`rt5682_hp_set_power`,
     matching upstream Linux `rt5682_hp_event` `PRE_PMU`/`POST_PMD` sequence).
+- Modifications (v1.0.7):
+  - Replaced unchecked per-ISR `WdfWorkItemCreate` in `OnInterruptIsr` with a single reusable
+    `JdetWorkItem` flushed in `OnD0Exit` alongside `HpWorkItem`.
 - Full license text: `src/rt5682/LICENSE.txt`.
 
 ## 5. `src/jinlonsof/firmware/` — BSD-3-Clause License (SOF Project)

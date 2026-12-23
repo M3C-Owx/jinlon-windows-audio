@@ -36,6 +36,8 @@ typedef struct _JSOF_JACK {
     PMDL ReadMdl;
     UCHAR ReadBuf[16];
     KEVENT ReadIdle;                    /* signaled when no read IRP is in flight */
+    KEVENT ReportIdle;                  /* signaled when report_work is not queued/running */
+    KEVENT OpenIdle;                    /* signaled when open_work is not queued/running */
     volatile BOOLEAN ReadFailed;
     PIO_WORKITEM ReportWork;            /* delivers state + re-arms the read */
     LONG ReportWorkQueued;
@@ -128,6 +130,7 @@ static NTSTATUS read_complete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Conte
         g_jack.LastReadInfo = (ULONG)Irp->IoStatus.Information;
         RtlCopyMemory(&g_jack.LastReadBytes, g_jack.ReadBuf, 3);
         if (InterlockedExchange(&g_jack.ReportWorkQueued, 1) == 0) {
+            KeClearEvent(&g_jack.ReportIdle);
             IoQueueWorkItem(g_jack.ReportWork, report_work, DelayedWorkQueue, NULL);
             return STATUS_MORE_PROCESSING_REQUIRED;
         }
@@ -147,6 +150,7 @@ static VOID report_work(PDEVICE_OBJECT DeviceObject, PVOID Context)
         /* the read is idle now; mark it so before taking the lock (close_target waits on it) */
         InterlockedExchange(&g_jack.ReportWorkQueued, 0);
         KeSetEvent(&g_jack.ReadIdle, IO_NO_INCREMENT, FALSE);
+        KeSetEvent(&g_jack.ReportIdle, IO_NO_INCREMENT, FALSE);
         jack_lock();
         if (!g_jack.Stopping) {
             close_target();
@@ -172,6 +176,7 @@ static VOID report_work(PDEVICE_OBJECT DeviceObject, PVOID Context)
     } else {
         KeSetEvent(&g_jack.ReadIdle, IO_NO_INCREMENT, FALSE);
     }
+    KeSetEvent(&g_jack.ReportIdle, IO_NO_INCREMENT, FALSE);
 }
 
 static IO_COMPLETION_ROUTINE write_complete;
@@ -231,11 +236,7 @@ static VOID close_target(VOID)
     if (g_jack.ReadIrp) {
         IoCancelIrp(g_jack.ReadIrp);
         (void)KeWaitForSingleObject(&g_jack.ReadIdle, Executive, KernelMode, FALSE, NULL);
-        /* a report work item may still be finishing (it sees Closing and only sets ReadIdle) */
-        for (int i = 0; i < 200 && g_jack.ReportWorkQueued; i++) {
-            LARGE_INTEGER t; t.QuadPart = -10LL * 1000 * 10;
-            KeDelayExecutionThread(KernelMode, FALSE, &t);
-        }
+        (void)KeWaitForSingleObject(&g_jack.ReportIdle, Executive, KernelMode, FALSE, NULL);
         IoFreeIrp(g_jack.ReadIrp);
         g_jack.ReadIrp = NULL;
     }
@@ -266,13 +267,16 @@ static NTSTATUS target_notify(PVOID NotificationStructure, PVOID Context)
         close_target();
         jack_unlock();
     } else if (IsEqualGUID(&n->Event, &GUID_TARGET_DEVICE_REMOVE_CANCELLED)) {
-        if (!g_jack.File && !g_jack.Opening && g_jack.Link.Buffer) {
+        jack_lock();
+        if (!g_jack.Stopping && !g_jack.File && !g_jack.Opening && g_jack.Link.Buffer) {
             PIO_WORKITEM wi = IoAllocateWorkItem(g_jack.Fdo);
             if (wi) {
                 g_jack.Opening = TRUE;
+                KeClearEvent(&g_jack.OpenIdle);
                 IoQueueWorkItem(wi, open_work, DelayedWorkQueue, wi);
             }
         }
+        jack_unlock();
     }
     return STATUS_SUCCESS;
 }
@@ -310,6 +314,7 @@ static VOID open_work(PDEVICE_OBJECT DeviceObject, PVOID Context)
 out:
     UNREFERENCED_PARAMETER(st);
     g_jack.Opening = FALSE;
+    KeSetEvent(&g_jack.OpenIdle, IO_NO_INCREMENT, FALSE);
     jack_unlock();
     IoFreeWorkItem(wi);
 }
@@ -324,7 +329,9 @@ static NTSTATUS iface_notify(PVOID NotificationStructure, PVOID Context)
     if (IsEqualGUID(&n->Event, &GUID_DEVICE_INTERFACE_ARRIVAL)) {
         g_jack.Arrivals++;
         JsofDiag(L"JackArrivals", g_jack.Arrivals);
-        if (g_jack.File || g_jack.Opening) {
+        jack_lock();
+        if (g_jack.Stopping || g_jack.File || g_jack.Opening) {
+            jack_unlock();
             return STATUS_SUCCESS;
         }
         if (g_jack.Link.Buffer) {
@@ -334,6 +341,7 @@ static NTSTATUS iface_notify(PVOID NotificationStructure, PVOID Context)
         USHORT len = n->SymbolicLinkName->Length;
         g_jack.Link.Buffer = (PWCH)ExAllocatePool2(POOL_FLAG_NON_PAGED, len + sizeof(WCHAR), JACK_TAG);
         if (!g_jack.Link.Buffer) {
+            jack_unlock();
             return STATUS_SUCCESS;
         }
         RtlCopyMemory(g_jack.Link.Buffer, n->SymbolicLinkName->Buffer, len);
@@ -343,8 +351,10 @@ static NTSTATUS iface_notify(PVOID NotificationStructure, PVOID Context)
         PIO_WORKITEM wi = IoAllocateWorkItem(g_jack.Fdo);
         if (wi) {
             g_jack.Opening = TRUE;
+            KeClearEvent(&g_jack.OpenIdle);
             IoQueueWorkItem(wi, open_work, DelayedWorkQueue, wi);
         }
+        jack_unlock();
     }
     /* removal: the outstanding read fails and the read loop stops by itself */
     return STATUS_SUCCESS;
@@ -359,6 +369,8 @@ NTSTATUS JsofJackStart(_In_ PDEVICE_OBJECT Fdo, _In_ PJSOF_JACK_CALLBACK Callbac
     g_jack.LastJack = -1;
     KeInitializeMutex(&g_jack.Mutex, 0);
     KeInitializeEvent(&g_jack.ReadIdle, NotificationEvent, TRUE);
+    KeInitializeEvent(&g_jack.ReportIdle, NotificationEvent, TRUE);
+    KeInitializeEvent(&g_jack.OpenIdle, NotificationEvent, TRUE);
     g_jack.ReportWork = IoAllocateWorkItem(Fdo);
     if (!g_jack.ReportWork) {
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -382,19 +394,13 @@ VOID JsofJackStop(VOID)
         g_jack.NotifyEntry = NULL;
     }
     /* wait for a queued open to finish */
-    for (int i = 0; i < 200 && g_jack.Opening; i++) {
-        LARGE_INTEGER t; t.QuadPart = -10LL * 1000 * 10;
-        KeDelayExecutionThread(KernelMode, FALSE, &t);
-    }
+    (void)KeWaitForSingleObject(&g_jack.OpenIdle, Executive, KernelMode, FALSE, NULL);
     jack_lock();
     close_target();
     unregister_target();
     jack_unlock();
     /* wait for a queued report work item */
-    for (int i = 0; i < 200 && g_jack.ReportWorkQueued; i++) {
-        LARGE_INTEGER t; t.QuadPart = -10LL * 1000 * 10;
-        KeDelayExecutionThread(KernelMode, FALSE, &t);
-    }
+    (void)KeWaitForSingleObject(&g_jack.ReportIdle, Executive, KernelMode, FALSE, NULL);
     if (g_jack.ReportWork) {
         IoFreeWorkItem(g_jack.ReportWork);
         g_jack.ReportWork = NULL;

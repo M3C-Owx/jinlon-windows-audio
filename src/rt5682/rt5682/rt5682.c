@@ -1191,6 +1191,10 @@ Status
 
 	pDevice->ConnectInterrupt = false;
 
+	if (pDevice->JdetWorkItem != NULL) {
+		WdfWorkItemFlush(pDevice->JdetWorkItem);
+	}
+
 	if (pDevice->HpWorkItem != NULL) {
 		WdfWorkItemFlush(pDevice->HpWorkItem);
 	}
@@ -1421,13 +1425,14 @@ RtekJdetWorkItem(
 	WDFDEVICE Device = (WDFDEVICE)WdfWorkItemGetParentObject(WorkItem);
 	PRTEK_CONTEXT pDevice = GetDeviceContext(Device);
 
+	if (!pDevice->ConnectInterrupt)
+		return;
+
 	WdfInterruptAcquireLock(pDevice->Interrupt);
 
 	rt5682_jackdetect(pDevice);
 
 	WdfInterruptReleaseLock(pDevice->Interrupt);
-
-	WdfObjectDelete(WorkItem);
 }
 
 BOOLEAN OnInterruptIsr(
@@ -1441,22 +1446,9 @@ BOOLEAN OnInterruptIsr(
 	if (!pDevice->ConnectInterrupt)
 		return true;
 
-	NTSTATUS status = STATUS_SUCCESS;
-
-	WDF_OBJECT_ATTRIBUTES attributes;
-	WDF_WORKITEM_CONFIG workitemConfig;
-	WDFWORKITEM hWorkItem;
-
-	WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-	WDF_OBJECT_ATTRIBUTES_SET_CONTEXT_TYPE(&attributes, RTEK_CONTEXT);
-	attributes.ParentObject = Device;
-	WDF_WORKITEM_CONFIG_INIT(&workitemConfig, RtekJdetWorkItem);
-
-	WdfWorkItemCreate(&workitemConfig,
-		&attributes,
-		&hWorkItem);
-
-	WdfWorkItemEnqueue(hWorkItem);
+	if (pDevice->JdetWorkItem != NULL) {
+		WdfWorkItemEnqueue(pDevice->JdetWorkItem);
+	}
 
 	return true;
 }
@@ -1561,6 +1553,7 @@ Rt5682EvtDeviceAdd(
 	devContext->FxDevice = device;
 
 	devContext->ReclockRequested = FALSE;
+	devContext->JdetWorkItem = NULL;
 	devContext->HpTargetOn = 0;
 	devContext->HpPoweredOn = TRUE;
 	devContext->HpWorkItem = NULL;
@@ -1627,6 +1620,25 @@ Rt5682EvtDeviceAdd(
 			status);
 
 		return status;
+	}
+
+	{
+		WDF_OBJECT_ATTRIBUTES workItemAttributes;
+		WDF_WORKITEM_CONFIG workItemConfig;
+
+		WDF_OBJECT_ATTRIBUTES_INIT(&workItemAttributes);
+		workItemAttributes.ParentObject = device;
+		WDF_WORKITEM_CONFIG_INIT(&workItemConfig, RtekJdetWorkItem);
+
+		status = WdfWorkItemCreate(&workItemConfig,
+			&workItemAttributes,
+			&devContext->JdetWorkItem);
+		if (!NT_SUCCESS(status)) {
+			RtekPrint(DEBUG_LEVEL_ERROR, DBG_PNP,
+				"Error creating jack detect work item - %!STATUS!",
+				status);
+			return status;
+		}
 	}
 
 	{

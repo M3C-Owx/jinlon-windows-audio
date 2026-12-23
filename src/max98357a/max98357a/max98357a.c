@@ -55,17 +55,46 @@ CsAudioWorkItemFunc(
 	WDFDEVICE Device = (WDFDEVICE)WdfWorkItemGetParentObject(WorkItem);
 	PMAXM_CONTEXT pDevice = GetDeviceContext(Device);
 
-	LARGE_INTEGER Interval;
-	Interval.QuadPart = -10 * 1000 * 5; //5 ms delay to avoid popping on Intel SST (Only CSAudio can use this fix though)
-	KeDelayExecutionThread(KernelMode, FALSE, &Interval);
-
-	unsigned char gpio_data;
-	gpio_data = 1;
-	if (NT_SUCCESS(GpioWriteDataSynchronously(&pDevice->SdmodeGpioContext, &gpio_data))) {
-		pDevice->DevicePoweredOn = TRUE;
+	for (;;) {
+		BOOLEAN wantOn = (InterlockedCompareExchange(&pDevice->TargetOn, 0, 0) != 0);
+		if (wantOn == pDevice->DevicePoweredOn && wantOn == pDevice->StopIdleActive) {
+			break;
+		}
+		if (wantOn) {
+			if (!pDevice->StopIdleActive) {
+				LARGE_INTEGER Interval;
+				Interval.QuadPart = -10 * 1000 * 5; // 5 ms delay to avoid popping on Intel SST
+				KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+				if (InterlockedCompareExchange(&pDevice->TargetOn, 0, 0) == 0) {
+					continue;
+				}
+				if (!NT_SUCCESS(WdfDeviceStopIdle(pDevice->FxDevice, TRUE))) {
+					break;
+				}
+				pDevice->StopIdleActive = TRUE;
+			}
+			if (!pDevice->DevicePoweredOn) {
+				unsigned char gpio_data = 1;
+				if (!NT_SUCCESS(GpioWriteDataSynchronously(&pDevice->SdmodeGpioContext, &gpio_data))) {
+					break;
+				}
+				pDevice->DevicePoweredOn = TRUE;
+			}
+		}
+		else {
+			if (pDevice->DevicePoweredOn) {
+				unsigned char gpio_data = 0;
+				if (!NT_SUCCESS(GpioWriteDataSynchronously(&pDevice->SdmodeGpioContext, &gpio_data))) {
+					break;
+				}
+				pDevice->DevicePoweredOn = FALSE;
+			}
+			if (pDevice->StopIdleActive) {
+				WdfDeviceResumeIdle(pDevice->FxDevice);
+				pDevice->StopIdleActive = FALSE;
+			}
+		}
 	}
-
-	WdfDeviceStopIdle(pDevice->FxDevice, TRUE);
 }
 
 VOID
@@ -115,24 +144,13 @@ CsAudioCallbackFunction(
 		return;
 	}
 
-	if (localArg.endpointRequest == CSAudioEndpointStop || localArg.endpointRequest == CSAudioEndpointStart) {
-		if (pDevice->CSAudioRequestsOn) {
-			WdfDeviceResumeIdle(pDevice->FxDevice);
-
-			unsigned char gpio_data;
-			gpio_data = 0;
-			if (NT_SUCCESS(GpioWriteDataSynchronously(&pDevice->SdmodeGpioContext, &gpio_data))) {
-				pDevice->DevicePoweredOn = FALSE;
-			}
-
-			pDevice->CSAudioRequestsOn = FALSE;
-		}
-	}
 	if (localArg.endpointRequest == CSAudioEndpointStart) {
-		if (!pDevice->CSAudioRequestsOn) {
-			pDevice->CSAudioRequestsOn = TRUE;
-			WdfWorkItemEnqueue(pDevice->CSAudioWorkItem);
-		}
+		InterlockedExchange(&pDevice->TargetOn, 1);
+		WdfWorkItemEnqueue(WorkItem);
+	}
+	else if (localArg.endpointRequest == CSAudioEndpointStop) {
+		InterlockedExchange(&pDevice->TargetOn, 0);
+		WdfWorkItemEnqueue(WorkItem);
 	}
 }
 
@@ -223,11 +241,14 @@ Status
 		return status;
 	}
 
+	pDevice->TargetOn = 0;
+	pDevice->StopIdleActive = FALSE;
+	pDevice->DevicePoweredOn = FALSE;
+
 	WDF_OBJECT_ATTRIBUTES attributes;
 	WDF_WORKITEM_CONFIG workitemConfig;
 
 	WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-	WDF_OBJECT_ATTRIBUTES_SET_CONTEXT_TYPE(&attributes, MAXM_CONTEXT);
 	attributes.ParentObject = FxDevice;
 	WDF_WORKITEM_CONFIG_INIT(&workitemConfig, CsAudioWorkItemFunc);
 	status = WdfWorkItemCreate(&workitemConfig,
@@ -267,12 +288,12 @@ Status
 
 	UNREFERENCED_PARAMETER(FxResourcesTranslated);
 
-	GpioTargetDeinitialize(FxDevice, &pDevice->SdmodeGpioContext);
-
 	if (pDevice->CSAudioAPICallbackObj) {
 		ExUnregisterCallback(pDevice->CSAudioAPICallbackObj);
 		pDevice->CSAudioAPICallbackObj = NULL;
 	}
+
+	InterlockedExchange(&pDevice->TargetOn, 0);
 
 	if (pDevice->CSAudioWorkItem) {
 		WdfWorkItemFlush(pDevice->CSAudioWorkItem);
@@ -284,6 +305,8 @@ Status
 		ObfDereferenceObject(pDevice->CSAudioAPICallback);
 		pDevice->CSAudioAPICallback = NULL;
 	}
+
+	GpioTargetDeinitialize(FxDevice, &pDevice->SdmodeGpioContext);
 
 	return status;
 }
@@ -356,13 +379,12 @@ Status
 	PMAXM_CONTEXT pDevice = GetDeviceContext(FxDevice);
 	NTSTATUS status = STATUS_SUCCESS;
 
-	unsigned char gpio_data;
-	gpio_data = 1;
+	unsigned char gpio_data = (InterlockedCompareExchange(&pDevice->TargetOn, 0, 0) != 0) ? 1 : 0;
 	status = GpioWriteDataSynchronously(&pDevice->SdmodeGpioContext, &gpio_data);
 	if (!NT_SUCCESS(status)) {
 		return status;
 	}
-	pDevice->DevicePoweredOn = TRUE;
+	pDevice->DevicePoweredOn = (gpio_data != 0);
 
 	return status;
 }

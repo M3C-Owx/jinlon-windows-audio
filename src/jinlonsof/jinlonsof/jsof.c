@@ -957,8 +957,17 @@ NTSTATUS JsofEpStart(_In_ ULONG ep)
             e->DmaRunning = FALSE;
             reg_ep(ctx, ep, L"StartError", (ULONG)ctx->IpcLastError);
             if (attempt == 0) {
-                /* e.g. -EINVAL after the DSP silently lost the pipeline: rebuild, retry once */
-                status = recover_locked(ctx, TRUE);
+                /* Try lightweight single-endpoint re-prepare first if the DSP is still alive;
+                 * fall back to a full cold reboot only when necessary (avoids audio hitches). */
+                if (dsp_alive(ctx) && e->Mdl && e->SavedBytes) {
+                    status = prepare_locked(ctx, ep, e->Mdl, e->SavedBytes, e->Rate, e->Channels, e->CBits, e->VBits);
+                    reg_ep(ctx, ep, L"RePrepareStatus", (ULONG)status);
+                } else {
+                    status = STATUS_DEVICE_NOT_READY;
+                }
+                if (!NT_SUCCESS(status)) {
+                    status = recover_locked(ctx, TRUE);
+                }
                 if (!NT_SUCCESS(status) || !e->Prepared) {
                     if (NT_SUCCESS(status)) status = STATUS_DEVICE_NOT_READY;
                     break;
