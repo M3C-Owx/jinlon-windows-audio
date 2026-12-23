@@ -17,7 +17,7 @@
 //=============================================================================
 
 //=============================================================================
-#pragma code_seg("PAGE")
+#pragma code_seg()
 CMiniportWaveRTStream::~CMiniportWaveRTStream
 ( 
     void 
@@ -43,9 +43,29 @@ Return Value:
         (void)JsofEpStop(JSOF_EP_OF_STREAM);
         JsofEpSetIrq(JSOF_EP_OF_STREAM, NULL, this, 0);
         JsofEpRelease(JSOF_EP_OF_STREAM);
+        KIRQL oldIrql;
+        KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
         m_bHwPrepared = FALSE;
         m_bHwIrqMode = FALSE;
+        KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
     }
+
+    if (m_pNotificationTimer)
+    {
+        ExDeleteTimer
+        (
+            m_pNotificationTimer,
+            TRUE, // Cancel the timer if it is currently set.
+            TRUE, // Wait for the timer to finish expiring and for any callback to a ExTimerCallback routine to finish.
+            NULL
+        );
+        m_pNotificationTimer = NULL;
+    }
+
+    // Since we just cancelled the notification timer, wait for all queued
+    // DPCs to complete before we free the notification DPC.
+    //
+    KeFlushQueuedDpcs();
     if (NULL != m_pMiniport)
     {
 
@@ -94,21 +114,6 @@ Return Value:
         ExFreePoolWithTag( m_pWfExt, MINWAVERTSTREAM_POOLTAG );
         m_pWfExt = NULL;
     }
-    if (m_pNotificationTimer)
-    {
-        ExDeleteTimer
-        (
-            m_pNotificationTimer, 
-            TRUE, // Cancel the timer if it is currently set.
-            TRUE, // Wait for the timer to finish expiring and for any callback to a ExTimerCallback routine to finish.
-            NULL
-         );
-    }
-
-    // Since we just cancelled the notification timer, wait for all queued 
-    // DPCs to complete before we free the notification DPC.
-    //
-    KeFlushQueuedDpcs();
 
     DPF_ENTER(("[CMiniportWaveRTStream::~CMiniportWaveRTStream]"));
 } // ~CMiniportWaveRTStream
@@ -275,6 +280,10 @@ Return Value:
     if (NULL == pWfEx) 
     { 
         return STATUS_UNSUCCESSFUL; 
+    }
+    if (pWfEx->nAvgBytesPerSec == 0 || pWfEx->nBlockAlign == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
     }
 
     m_pMiniport = reinterpret_cast<CMiniportWaveRT*>(Miniport_);
@@ -474,7 +483,7 @@ Return Value:
 } // NonDelegatingQueryInterface
 
 //=============================================================================
-#pragma code_seg("PAGE")
+#pragma code_seg()
 NTSTATUS CMiniportWaveRTStream::AllocateBufferWithNotification
 (
     _In_    ULONG               NotificationCount_,
@@ -488,8 +497,15 @@ NTSTATUS CMiniportWaveRTStream::AllocateBufferWithNotification
     PAGED_CODE();
 
     ULONG ulBufferDurationMs = 0;
+    const ULONG dmaMovementRate = m_ulDmaMovementRate;
+    const ULONG blockAlign = m_pWfExt->Format.nBlockAlign;
 
-    if ( (0 == RequestedSize_) || (RequestedSize_ < m_pWfExt->Format.nBlockAlign) )
+    if (dmaMovementRate == 0 || blockAlign == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if ( (0 == RequestedSize_) || (RequestedSize_ < blockAlign) )
     { 
         return STATUS_UNSUCCESSFUL; 
     }
@@ -499,7 +515,7 @@ NTSTATUS CMiniportWaveRTStream::AllocateBufferWithNotification
         return STATUS_INVALID_PARAMETER;
     }
 
-    RequestedSize_ -= RequestedSize_ % (m_pWfExt->Format.nBlockAlign);
+    RequestedSize_ -= RequestedSize_ % blockAlign;
     RequestedSize_ -= RequestedSize_ % 128;   // jinlon: HDA DMA granularity
     if (RequestedSize_ == 0)
     {
@@ -545,14 +561,26 @@ NTSTATUS CMiniportWaveRTStream::AllocateBufferWithNotification
     //
     //  A WaveRT miniport driver should not require software access to the audio buffer itself."
     //   
-    m_pDmaBuffer = (BYTE*)m_pPortStream->MapAllocatedPages(pBufferMdl, MmCached);
+    BYTE* dmaBuffer = (BYTE*)m_pPortStream->MapAllocatedPages(pBufferMdl, MmCached);
+    if (dmaBuffer == NULL)
+    {
+        m_pPortStream->FreePagesFromMdl(pBufferMdl);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    ulBufferDurationMs = (RequestedSize_ * 1000) / dmaMovementRate;
+    ULONG notificationIntervalMs = ulBufferDurationMs / NotificationCount_;
+
+    KIRQL oldIrql;
+    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
+    m_pDmaBuffer = dmaBuffer;
     m_ulNotificationsPerBuffer = NotificationCount_;
     m_ulDmaBufferSize = RequestedSize_;
-    ulBufferDurationMs = (RequestedSize_ * 1000) / m_ulDmaMovementRate;
-    m_ulNotificationIntervalMs = ulBufferDurationMs / NotificationCount_;
+    m_ulNotificationIntervalMs = notificationIntervalMs;
+    m_pBufferMdl = pBufferMdl;               // jinlon
+    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 
     *AudioBufferMdl_ = pBufferMdl;
-    m_pBufferMdl = pBufferMdl;               // jinlon
     *ActualSize_ = RequestedSize_;
     *OffsetFromFirstPage_ = 0;
     *CacheType_ = MmCached;
@@ -561,7 +589,7 @@ NTSTATUS CMiniportWaveRTStream::AllocateBufferWithNotification
 }
 
 //=============================================================================
-#pragma code_seg("PAGE")
+#pragma code_seg()
 VOID CMiniportWaveRTStream::FreeBufferWithNotification
 (
     _In_        PMDL    Mdl_,
@@ -572,26 +600,32 @@ VOID CMiniportWaveRTStream::FreeBufferWithNotification
 
     PAGED_CODE();
 
-    if (Mdl_ != NULL)
-    {
-        if (m_pDmaBuffer != NULL)
-        {
-            m_pPortStream->UnmapAllocatedPages(m_pDmaBuffer, Mdl_);
-            m_pDmaBuffer = NULL;
-        }
-        
-        m_pBufferMdl = NULL;                 // jinlon
-        m_pPortStream->FreePagesFromMdl(Mdl_);
-    }
-    
+    BYTE* dmaBuffer = NULL;
+    KIRQL oldIrql;
+    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
+    dmaBuffer = m_pDmaBuffer;
+    m_pDmaBuffer = NULL;
+    m_pBufferMdl = NULL;                     // jinlon
     m_ulDmaBufferSize = 0;
     m_ulNotificationsPerBuffer = 0;
+    m_ulNotificationIntervalMs = 0;
+    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+
+    if (Mdl_ != NULL)
+    {
+        if (dmaBuffer != NULL)
+        {
+            m_pPortStream->UnmapAllocatedPages(dmaBuffer, Mdl_);
+        }
+        
+        m_pPortStream->FreePagesFromMdl(Mdl_);
+    }
 
     return;
 }
 
 //=============================================================================
-#pragma code_seg("PAGE")
+#pragma code_seg()
 NTSTATUS CMiniportWaveRTStream::RegisterNotificationEvent
 (
     _In_ PKEVENT NotificationEvent_
@@ -613,6 +647,8 @@ NTSTATUS CMiniportWaveRTStream::RegisterNotificationEvent
     nleNew->NotificationEvent = NotificationEvent_;
 
     // Fail if the notification event already exists in our list.
+    KIRQL oldIrql;
+    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
     if (!IsListEmpty(&m_NotificationList))
     {
         PLIST_ENTRY leCurrent = m_NotificationList.Flink;
@@ -621,6 +657,7 @@ NTSTATUS CMiniportWaveRTStream::RegisterNotificationEvent
             NotificationListEntry* nleCurrent = CONTAINING_RECORD( leCurrent, NotificationListEntry, ListEntry);
             if (nleCurrent->NotificationEvent == NotificationEvent_)
             {
+                KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
                 ExFreePoolWithTag( nleNew, MINWAVERTSTREAM_POOLTAG );
                 return STATUS_UNSUCCESSFUL;
             }
@@ -630,12 +667,13 @@ NTSTATUS CMiniportWaveRTStream::RegisterNotificationEvent
     }
 
     InsertTailList(&m_NotificationList, &(nleNew->ListEntry));
+    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
     
     return STATUS_SUCCESS;
 }
 
 //=============================================================================
-#pragma code_seg("PAGE")
+#pragma code_seg()
 NTSTATUS CMiniportWaveRTStream::UnregisterNotificationEvent
 (
     _In_ PKEVENT NotificationEvent_
@@ -645,6 +683,8 @@ NTSTATUS CMiniportWaveRTStream::UnregisterNotificationEvent
 
     PAGED_CODE();
 
+    KIRQL oldIrql;
+    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
     if (!IsListEmpty(&m_NotificationList))
     {
         PLIST_ENTRY leCurrent = m_NotificationList.Flink;
@@ -654,6 +694,7 @@ NTSTATUS CMiniportWaveRTStream::UnregisterNotificationEvent
             if (nleCurrent->NotificationEvent == NotificationEvent_)
             {
                 RemoveEntryList( leCurrent );
+                KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
                 ExFreePoolWithTag( nleCurrent, MINWAVERTSTREAM_POOLTAG );
                 return STATUS_SUCCESS;
             }
@@ -661,6 +702,7 @@ NTSTATUS CMiniportWaveRTStream::UnregisterNotificationEvent
             leCurrent = leCurrent->Flink;
         }
     }
+    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 
     return STATUS_NOT_FOUND;
 }
@@ -713,7 +755,7 @@ VOID CMiniportWaveRTStream::GetHWLatency
 }
 
 //=============================================================================
-#pragma code_seg("PAGE")
+#pragma code_seg()
 VOID CMiniportWaveRTStream::FreeAudioBuffer
 (
 _In_opt_    PMDL        Mdl_,
@@ -724,24 +766,30 @@ _In_        ULONG       Size_
 
     PAGED_CODE();
 
-    if (Mdl_ != NULL)
-    {
-        if (m_pDmaBuffer != NULL)
-        {
-            m_pPortStream->UnmapAllocatedPages(m_pDmaBuffer, Mdl_);
-            m_pDmaBuffer = NULL;
-        }
-
-        m_pBufferMdl = NULL;                 // jinlon
-        m_pPortStream->FreePagesFromMdl(Mdl_);
-    }
-
+    BYTE* dmaBuffer = NULL;
+    KIRQL oldIrql;
+    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
+    dmaBuffer = m_pDmaBuffer;
+    m_pDmaBuffer = NULL;
+    m_pBufferMdl = NULL;                     // jinlon
     m_ulDmaBufferSize = 0;
     m_ulNotificationsPerBuffer = 0;
+    m_ulNotificationIntervalMs = 0;
+    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+
+    if (Mdl_ != NULL)
+    {
+        if (dmaBuffer != NULL)
+        {
+            m_pPortStream->UnmapAllocatedPages(dmaBuffer, Mdl_);
+        }
+
+        m_pPortStream->FreePagesFromMdl(Mdl_);
+    }
 }
 
 //=============================================================================
-#pragma code_seg("PAGE")
+#pragma code_seg()
 NTSTATUS CMiniportWaveRTStream::AllocateAudioBuffer
 (
 _In_    ULONG                   RequestedSize_,
@@ -753,12 +801,18 @@ _Out_   MEMORY_CACHING_TYPE    *CacheType_
 {
     PAGED_CODE();
 
-    if ((0 == RequestedSize_) || (RequestedSize_ < m_pWfExt->Format.nBlockAlign))
+    const ULONG blockAlign = m_pWfExt->Format.nBlockAlign;
+    if (blockAlign == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if ((0 == RequestedSize_) || (RequestedSize_ < blockAlign))
     {
         return STATUS_UNSUCCESSFUL;
     }
 
-    RequestedSize_ -= RequestedSize_ % (m_pWfExt->Format.nBlockAlign);
+    RequestedSize_ -= RequestedSize_ % blockAlign;
     RequestedSize_ -= RequestedSize_ % 128;   // jinlon: HDA DMA granularity
     if (RequestedSize_ == 0)
     {
@@ -791,13 +845,23 @@ _Out_   MEMORY_CACHING_TYPE    *CacheType_
     //
     //  A WaveRT miniport driver should not require software access to the audio buffer itself."
     //   
-    m_pDmaBuffer = (BYTE*)m_pPortStream->MapAllocatedPages(pBufferMdl, MmCached);
+    BYTE* dmaBuffer = (BYTE*)m_pPortStream->MapAllocatedPages(pBufferMdl, MmCached);
+    if (dmaBuffer == NULL)
+    {
+        m_pPortStream->FreePagesFromMdl(pBufferMdl);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
+    KIRQL oldIrql;
+    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
+    m_pDmaBuffer = dmaBuffer;
     m_ulDmaBufferSize = RequestedSize_;
     m_ulNotificationsPerBuffer = 0;
+    m_ulNotificationIntervalMs = 0;
+    m_pBufferMdl = pBufferMdl;               // jinlon
+    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 
     *AudioBufferMdl_ = pBufferMdl;
-    m_pBufferMdl = pBufferMdl;               // jinlon
     *ActualSize_ = RequestedSize_;
     *OffsetFromFirstPage_ = 0;
     *CacheType_ = MmCached;
@@ -865,42 +929,55 @@ NTSTATUS CMiniportWaveRTStream::GetReadPacket
     ULONG availablePacketNumber;
     ULONG droppedPackets;
 
-    // The call must be from event driven mode
-    if (m_ulNotificationsPerBuffer == 0)
-    {
-        return STATUS_NOT_SUPPORTED;
-    }
-
     *Flags = 0;
-
-    if (m_KsState < KSSTATE_PAUSE)
-    {
-        return STATUS_INVALID_DEVICE_STATE;
-    }
 
     KIRQL oldIrql;
     KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
 
+    const ULONG dmaBufferSize = m_ulDmaBufferSize;
+    const ULONG notificationsPerBuffer = m_ulNotificationsPerBuffer;
+    const ULONG dmaMovementRate = m_ulDmaMovementRate;
+    const KSSTATE ksState = m_KsState;
+    const ULONG lastOsReadPacket = m_ulLastOsReadPacket;
+    const ULONGLONG performanceCounterFrequency = m_ullPerformanceCounterFrequency.QuadPart;
     LONGLONG packetCounter = m_llPacketCounter;
     ULONGLONG ullLinearPosition = m_ullLinearPosition;
     ULONGLONG hnsElapsedTimeCarryForward = m_hnsElapsedTimeCarryForward;
     ULONGLONG ullDmaTimeStamp = m_ullDmaTimeStamp;
 
-    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+    // The call must be from event driven mode
+    if (notificationsPerBuffer == 0)
+    {
+        KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    if (dmaBufferSize == 0 || dmaMovementRate == 0)
+    {
+        KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+        return STATUS_DEVICE_NOT_READY;
+    }
+
+    if (ksState < KSSTATE_PAUSE)
+    {
+        KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+        return STATUS_INVALID_DEVICE_STATE;
+    }
 
     // The 0-based number of the last completed packet
     // FUTURE-2014/10/27 Update to allow different numbers of packets per WaveRT buffer
     availablePacketNumber = LODWORD(packetCounter - 1);  // Note this might be ULONG_MAX if called during the first packet
 
     // If no new packets are available...
-    if (availablePacketNumber == m_ulLastOsReadPacket)
+    if (availablePacketNumber == lastOsReadPacket)
     {
+        KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
         return STATUS_DEVICE_NOT_READY;
     }
 
     // If more than one packet has transferred since the last packet read by
     // the OS, then those were dropped. That is, a glitch occurred.
-    droppedPackets = availablePacketNumber - m_ulLastOsReadPacket - 1;
+    droppedPackets = availablePacketNumber - lastOsReadPacket - 1;
     if (droppedPackets > 0)
     {
         // Trace a glitch
@@ -914,13 +991,13 @@ NTSTATUS CMiniportWaveRTStream::GetReadPacket
     // driver, it is extrapolated from the sample driver's internal simulated position correlation
     // [m_ullLinearPosition @ m_ullDmaTimeStamp] and the sample's internal 64-bit packet counter, subtracting
     // 1 from the packet counter to compute the time at the start of that last completed packet.
-    ULONGLONG linearPositionOfAvailablePacket = packetCounter * (m_ulDmaBufferSize / m_ulNotificationsPerBuffer);
+    ULONGLONG linearPositionOfAvailablePacket = packetCounter * (dmaBufferSize / notificationsPerBuffer);
     // Need to divide by (1000 * 10000 because m_ulDmaMovementRate is average bytes per sec
-    ULONGLONG carryForwardBytes = (hnsElapsedTimeCarryForward * m_ulDmaMovementRate) / 10000000;
+    ULONGLONG carryForwardBytes = (hnsElapsedTimeCarryForward * dmaMovementRate) / 10000000;
     ULONGLONG deltaLinearPosition = ullLinearPosition + carryForwardBytes - linearPositionOfAvailablePacket;
-    ULONGLONG deltaTimeInHns = deltaLinearPosition * 10000000 / m_ulDmaMovementRate;
+    ULONGLONG deltaTimeInHns = deltaLinearPosition * 10000000 / dmaMovementRate;
     ULONGLONG timeOfAvailablePacketInHns = ullDmaTimeStamp - deltaTimeInHns;
-    ULONGLONG timeOfAvailablePacketInQpc = timeOfAvailablePacketInHns * m_ullPerformanceCounterFrequency.QuadPart / 10000000;
+    ULONGLONG timeOfAvailablePacketInQpc = timeOfAvailablePacketInHns * performanceCounterFrequency / 10000000;
 
     *PerformanceCounterValue = timeOfAvailablePacketInQpc;
 
@@ -933,6 +1010,7 @@ NTSTATUS CMiniportWaveRTStream::GetReadPacket
 
     // Update the last packet read by the OS
     m_ulLastOsReadPacket = availablePacketNumber;
+    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 
     return STATUS_SUCCESS;
 }
@@ -949,31 +1027,39 @@ NTSTATUS CMiniportWaveRTStream::SetWritePacket
     UNREFERENCED_PARAMETER(EosPacketLength);
     NTSTATUS ntStatus;
 
+    KIRQL oldIrql;
+    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
+    const ULONG notificationsPerBuffer = m_ulNotificationsPerBuffer;
+    const ULONG dmaBufferSize = m_ulDmaBufferSize;
+    const ULONG oldLastOsWritePacket = m_ulLastOsWritePacket;
+    const KSSTATE ksState = m_KsState;
+    const BOOLEAN eosReceived = m_bEoSReceived;
+    // 1-based count of completed packets, 0-based packet number of current packet
+    LONGLONG currentPacket = m_llPacketCounter;
+    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+
     // The call must be from event driven mode
-    if (m_ulNotificationsPerBuffer == 0)
+    if (notificationsPerBuffer == 0)
     {
         return STATUS_NOT_SUPPORTED;
     }
 
-    ULONG oldLastOsWritePacket = m_ulLastOsWritePacket;
+    if (dmaBufferSize == 0)
+    {
+        return STATUS_DEVICE_NOT_READY;
+    }
 
     // This function should not be called once EoS has been set.
-    if (m_bEoSReceived)
+    if (eosReceived)
     {
         return STATUS_INVALID_DEVICE_STATE;
     }
-
-    KIRQL oldIrql;
-    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
-    // 1-based count of completed packets, 0-based packet number of current packet
-    LONGLONG currentPacket = m_llPacketCounter;
-    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 
     // If not running, the current packet hasn't actually started transfering so OS should be writing
     // to the current packet. If running, then the current packing is already transfering to hardware
     // so the OS should write the packet after the current packet.
     ULONG expectedPacket = LODWORD(currentPacket);
-    if (m_KsState == KSSTATE_RUN)
+    if (ksState == KSSTATE_RUN)
     {
         expectedPacket++;
     }
@@ -989,8 +1075,8 @@ NTSTATUS CMiniportWaveRTStream::SetWritePacket
         return STATUS_DATA_OVERRUN;
     }
 
-    ULONG packetSize = (m_ulDmaBufferSize / m_ulNotificationsPerBuffer);
-    ULONG packetIndex = PacketNumber % m_ulNotificationsPerBuffer;
+    ULONG packetSize = dmaBufferSize / notificationsPerBuffer;
+    ULONG packetIndex = PacketNumber % notificationsPerBuffer;
     ULONG ulCurrentWritePosition = packetIndex * packetSize;
 
     // Check if EOS flag was passed
@@ -1000,21 +1086,30 @@ NTSTATUS CMiniportWaveRTStream::SetWritePacket
     }
     else
     {
-        m_ulLastOsWritePacket = PacketNumber;
-
         // This function sets the current write position to the specified byte in the DMA buffer.
         // Will check if the write position is smaller than the DMA buffer size.
         // Will not return an error when the passed in parameter is 0.
         // Will also check if this function was called with the same write position(in event mode only)
         // Underruning will also be checked via timer mechanism
         KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
-        ntStatus = SetCurrentWritePositionInternal(ulCurrentWritePosition);
-        KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
-    }
+        if (m_ulDmaBufferSize != dmaBufferSize ||
+            m_ulNotificationsPerBuffer != notificationsPerBuffer ||
+            m_KsState != ksState ||
+            m_llPacketCounter != currentPacket ||
+            m_bEoSReceived ||
+            m_ulLastOsWritePacket != oldLastOsWritePacket)
+        {
+            KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+            return STATUS_DEVICE_NOT_READY;
+        }
 
-    if (!NT_SUCCESS(ntStatus))
-    {
-        m_ulLastOsWritePacket = oldLastOsWritePacket;
+        m_ulLastOsWritePacket = PacketNumber;
+        ntStatus = SetCurrentWritePositionInternal(ulCurrentWritePosition);
+        if (!NT_SUCCESS(ntStatus))
+        {
+            m_ulLastOsWritePacket = oldLastOsWritePacket;
+        }
+        KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
     }
 
     return ntStatus;
@@ -1121,6 +1216,8 @@ NTSTATUS CMiniportWaveRTStream::GetPresentationPosition(_Out_  KSAUDIO_PRESENTAT
 {
     ASSERT(_pPresentationPosition);
     LARGE_INTEGER timeStamp;
+    const ULONG averageBytesPerSecond =
+        m_pWfExt ? m_pWfExt->Format.nAvgBytesPerSec : 0;
 
     DPF_ENTER(("[CMiniportWaveRTStream::GetPresentationPosition]"));
 
@@ -1128,13 +1225,19 @@ NTSTATUS CMiniportWaveRTStream::GetPresentationPosition(_Out_  KSAUDIO_PRESENTAT
     ULONGLONG ullPresentationPosition = { 0 };
     NTSTATUS status = STATUS_SUCCESS;
 
+    if (averageBytesPerSecond == 0)
+    {
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+
     status = GetPositions(&ullLinearPosition, &ullPresentationPosition, &timeStamp);
     if (!NT_SUCCESS(status))
     {
         return status;
     }
 
-    _pPresentationPosition->u64PositionInBlocks = ullPresentationPosition * m_pWfExt->Format.nSamplesPerSec / m_pWfExt->Format.nAvgBytesPerSec;
+    _pPresentationPosition->u64PositionInBlocks =
+        ullPresentationPosition * m_pWfExt->Format.nSamplesPerSec / averageBytesPerSecond;
     _pPresentationPosition->u64QPCPosition = (UINT64)timeStamp.QuadPart;
 
     return STATUS_SUCCESS;
@@ -1219,8 +1322,10 @@ NTSTATUS CMiniportWaveRTStream::SetState
                     JsofEpIrqReport(JSOF_EP_OF_STREAM, m_bHwIrqMode ? 1 : 0, m_ulHwIrqNoAdvance);
                     JsofEpSetIrq(JSOF_EP_OF_STREAM, NULL, this, 0);
                     JsofEpRelease(JSOF_EP_OF_STREAM);
+                    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
                     m_bHwPrepared = FALSE;
                     m_bHwIrqMode = FALSE;
+                    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
                 }
             }
             KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
@@ -1251,12 +1356,21 @@ NTSTATUS CMiniportWaveRTStream::SetState
             if (m_KsState == KSSTATE_STOP)   // jinlon: render and capture both run on the DSP
             {
                 // jinlon: host DMA stream + PCM_PARAMS on the DSP
-                if (!m_pBufferMdl || !m_pWfExt)
+                KIRQL positionIrql;
+                KeAcquireSpinLock(&m_PositionSpinLock, &positionIrql);
+                PMDL bufferMdl = m_pBufferMdl;
+                const ULONG dmaBufferSize = m_ulDmaBufferSize;
+                const ULONG notificationsPerBuffer = m_ulNotificationsPerBuffer;
+                KeReleaseSpinLock(&m_PositionSpinLock, positionIrql);
+
+                if (!bufferMdl || !m_pWfExt || dmaBufferSize == 0)
                 {
                     return STATUS_INVALID_DEVICE_STATE;
                 }
-                ULONG periodBytes = (m_ulNotificationsPerBuffer > 0) ? (m_ulDmaBufferSize / m_ulNotificationsPerBuffer) : 0;
-                if (periodBytes > 0)
+                ULONG periodBytes = notificationsPerBuffer
+                    ? dmaBufferSize / notificationsPerBuffer
+                    : 0;
+                if (notificationsPerBuffer > 0 && periodBytes > 0)
                 {
                     (void)JsofEpSetIrq(JSOF_EP_OF_STREAM, HwIrqCallback, this, periodBytes);
                 }
@@ -1264,7 +1378,7 @@ NTSTATUS CMiniportWaveRTStream::SetState
                 {
                     (void)JsofEpSetIrq(JSOF_EP_OF_STREAM, NULL, this, 0);
                 }
-                ntStatus = JsofEpPrepare(JSOF_EP_OF_STREAM, m_pBufferMdl, m_ulDmaBufferSize,
+                ntStatus = JsofEpPrepare(JSOF_EP_OF_STREAM, bufferMdl, dmaBufferSize,
                                           m_pWfExt->Format.nSamplesPerSec,
                                           m_pWfExt->Format.nChannels,
                                           m_pWfExt->Format.wBitsPerSample,
@@ -1274,14 +1388,17 @@ NTSTATUS CMiniportWaveRTStream::SetState
                     (void)JsofEpSetIrq(JSOF_EP_OF_STREAM, NULL, this, 0);
                     return ntStatus;
                 }
+                BOOLEAN irqMode = (periodBytes > 0 && JsofEpIrqArmed(JSOF_EP_OF_STREAM)) ? TRUE : FALSE;
+                KeAcquireSpinLock(&m_PositionSpinLock, &positionIrql);
                 m_bHwPrepared = TRUE;
-                m_bHwIrqMode = (periodBytes > 0 && JsofEpIrqArmed(JSOF_EP_OF_STREAM)) ? TRUE : FALSE;
+                m_bHwIrqMode = irqMode;
                 m_bHwIrqPending = FALSE;
                 m_ulHwIrqRetries = 0;
                 m_ulHwIrqNoAdvance = 0;
                 m_ulHwLastPos = 0;
                 m_ullHwNotifyBlock = 0;
-                JsofEpIrqReport(JSOF_EP_OF_STREAM, m_bHwIrqMode ? 1 : 0, 0);
+                KeReleaseSpinLock(&m_PositionSpinLock, positionIrql);
+                JsofEpIrqReport(JSOF_EP_OF_STREAM, irqMode ? 1 : 0, 0);
             }
             break;
             
@@ -1295,7 +1412,9 @@ NTSTATUS CMiniportWaveRTStream::SetState
                 // jinlon: stop the DSP pipeline and host DMA (TRIG_STOP), amp off
                 if (m_bHwPrepared)
                 {
+                    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
                     m_bHwIrqPending = FALSE;
+                    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
                     (void)JsofEpStop(JSOF_EP_OF_STREAM);
                     JsofEpIrqReport(JSOF_EP_OF_STREAM, m_bHwIrqMode ? 1 : 0, m_ulHwIrqNoAdvance);
                 }
@@ -1308,18 +1427,25 @@ NTSTATUS CMiniportWaveRTStream::SetState
 
                     // If pin is transitioning from RUN, save the time since last buffer completion event was sent 
                     // so if the pin goes to RUN state again we can send the buffer completion event at correct time.
+                    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
                     if (m_ullLastDPCTimeStamp > 0)
                     {
                         LARGE_INTEGER qpc;
                         LARGE_INTEGER qpcFrequency;
-                        LONGLONG  hnsCurrentTime;
-
                         qpc = KeQueryPerformanceCounter(&qpcFrequency);
 
                         // Convert ticks to 100ns units.
-                        hnsCurrentTime = KSCONVERT_PERFORMANCE_TIME(m_ullPerformanceCounterFrequency.QuadPart, qpc);
-                        m_hnsDPCTimeCarryForward = hnsCurrentTime - m_ullLastDPCTimeStamp + m_hnsDPCTimeCarryForward;
+                        const LARGE_INTEGER performanceCounterFrequency =
+                            m_ullPerformanceCounterFrequency;
+                        if (performanceCounterFrequency.QuadPart != 0)
+                        {
+                            LONGLONG hnsCurrentTime =
+                                KSCONVERT_PERFORMANCE_TIME(performanceCounterFrequency.QuadPart, qpc);
+                            m_hnsDPCTimeCarryForward =
+                                hnsCurrentTime - m_ullLastDPCTimeStamp + m_hnsDPCTimeCarryForward;
+                        }
                     }
+                    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
                 }
             }
             // This call updates the linear buffer and presentation positions.
@@ -1327,6 +1453,14 @@ NTSTATUS CMiniportWaveRTStream::SetState
             break;
 
         case KSSTATE_RUN:
+            LARGE_INTEGER performanceCounterFrequency;
+            LARGE_INTEGER performanceCounter;
+            performanceCounter = KeQueryPerformanceCounter(&performanceCounterFrequency);
+            if (performanceCounterFrequency.QuadPart == 0)
+            {
+                return STATUS_DEVICE_NOT_READY;
+            }
+
             // jinlon: start host DMA + DSP pipeline (TRIG_START), amp on
             if (m_bHwPrepared)
             {
@@ -1335,13 +1469,20 @@ NTSTATUS CMiniportWaveRTStream::SetState
                 {
                     return ntStatus;
                 }
-                m_ulHwLastPos = JsofEpPosition(JSOF_EP_OF_STREAM);
-                m_bHwIrqMode = (m_ulNotificationsPerBuffer > 0 && JsofEpIrqArmed(JSOF_EP_OF_STREAM)) ? TRUE : FALSE;
+                ULONG hwPosition = JsofEpPosition(JSOF_EP_OF_STREAM);
+                KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
+                m_ulHwLastPos = hwPosition;
+                m_bHwIrqMode =
+                    (m_ulNotificationsPerBuffer > 0 && JsofEpIrqArmed(JSOF_EP_OF_STREAM)) ? TRUE : FALSE;
+                KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
             }
             // Start DMA
-            LARGE_INTEGER ullPerfCounterTemp;
-            ullPerfCounterTemp = KeQueryPerformanceCounter(&m_ullPerformanceCounterFrequency);
-            m_ullLastDPCTimeStamp = m_ullDmaTimeStamp = KSCONVERT_PERFORMANCE_TIME(m_ullPerformanceCounterFrequency.QuadPart, ullPerfCounterTemp);
+            LONGLONG hnsCurrentTime =
+                KSCONVERT_PERFORMANCE_TIME(performanceCounterFrequency.QuadPart, performanceCounter);
+            KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
+            m_ullPerformanceCounterFrequency = performanceCounterFrequency;
+            m_ullLastDPCTimeStamp = m_ullDmaTimeStamp = hnsCurrentTime;
+            KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 
             if (m_ulNotificationIntervalMs > 0 && !m_bHwIrqMode)
             {
@@ -1359,7 +1500,9 @@ NTSTATUS CMiniportWaveRTStream::SetState
             break;
     }
 
+    KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
     m_KsState = State_;
+    KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 
     return ntStatus;
 }
@@ -1392,14 +1535,22 @@ VOID CMiniportWaveRTStream::UpdatePosition
     _In_ LARGE_INTEGER ilQPC
 )
 {
+    const ULONG dmaBufferSize = m_ulDmaBufferSize;
+    const LARGE_INTEGER performanceCounterFrequency = m_ullPerformanceCounterFrequency;
+    if (dmaBufferSize == 0 || performanceCounterFrequency.QuadPart == 0)
+    {
+        return;
+    }
+
     // Convert ticks to 100ns units.
-    LONGLONG  hnsCurrentTime = KSCONVERT_PERFORMANCE_TIME(m_ullPerformanceCounterFrequency.QuadPart, ilQPC);
+    LONGLONG  hnsCurrentTime =
+        KSCONVERT_PERFORMANCE_TIME(performanceCounterFrequency.QuadPart, ilQPC);
 
     // jinlon: hardware-backed stream - position comes from the HDA DMA position buffer
-    if (m_bHwPrepared && m_ulDmaBufferSize)
+    if (m_bHwPrepared)
     {
-        ULONG hw = JsofEpPosition(JSOF_EP_OF_STREAM) % m_ulDmaBufferSize;
-        ULONG disp = (hw + m_ulDmaBufferSize - m_ulHwLastPos) % m_ulDmaBufferSize;
+        ULONG hw = JsofEpPosition(JSOF_EP_OF_STREAM) % dmaBufferSize;
+        ULONG disp = (hw + dmaBufferSize - m_ulHwLastPos) % dmaBufferSize;
         m_ulHwLastPos = hw;
         m_ullPresentationPosition += disp;
         m_ullLinearPosition += disp;
@@ -1449,18 +1600,18 @@ VOID CMiniportWaveRTStream::UpdatePosition
             }
             // If our current position is ahead of EoS position and we'll wrap around after new position then adjust
             // new position if it crosses EoS.
-            else if ((m_ullWritePosition + ByteDisplacement) % m_ulDmaBufferSize < m_ullWritePosition)
+            else if ((m_ullWritePosition + ByteDisplacement) % dmaBufferSize < m_ullWritePosition)
             {
-                if ((m_ullWritePosition + ByteDisplacement) % m_ulDmaBufferSize > m_ulCurrentWritePosition)
+                if ((m_ullWritePosition + ByteDisplacement) % dmaBufferSize > m_ulCurrentWritePosition)
                 {
-                    ByteDisplacement = ByteDisplacement - (((ULONG)m_ullWritePosition + ByteDisplacement) % m_ulDmaBufferSize - m_ulCurrentWritePosition);
+                    ByteDisplacement = ByteDisplacement - (((ULONG)m_ullWritePosition + ByteDisplacement) % dmaBufferSize - m_ulCurrentWritePosition);
                 }
             }
         }
 
         // If the last packet was rendered(read in the sample driver's case), send out an etw event.
         if (m_bEoSReceived && !m_bLastBufferRendered
-            && (m_ullWritePosition + ByteDisplacement) % m_ulDmaBufferSize == m_ulCurrentWritePosition)
+            && (m_ullWritePosition + ByteDisplacement) % dmaBufferSize == m_ulCurrentWritePosition)
         {
             m_bLastBufferRendered = TRUE;
         }
@@ -1476,7 +1627,7 @@ VOID CMiniportWaveRTStream::UpdatePosition
     // call to UpdatePosition() and ensure we properly wrap at buffer length.
     //
     m_ullPlayPosition = m_ullWritePosition =
-        (m_ullWritePosition + ByteDisplacement) % m_ulDmaBufferSize;
+        (m_ullWritePosition + ByteDisplacement) % dmaBufferSize;
     
     // m_ullDmaTimeStamp is updated in both GetPostion and GetLinearPosition calls
     // so m_ullLinearPosition needs to be updated accordingly here
@@ -1506,17 +1657,23 @@ ByteDisplacement - # of bytes to process.
 
 --*/
 {
-    ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
+    const ULONG dmaBufferSize = m_ulDmaBufferSize;
+    if (dmaBufferSize == 0)
+    {
+        return;
+    }
+
+    ULONG bufferOffset = m_ullLinearPosition % dmaBufferSize;
 
     // Normally this will loop no more than once for a single wrap, but if
     // many bytes have been displaced then this may loops many times.
     while (ByteDisplacement > 0)
     {
-        ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
+        ULONG runWrite = min(ByteDisplacement, dmaBufferSize - bufferOffset);
         
         m_ToneGenerator.GenerateSine(m_pDmaBuffer + bufferOffset, runWrite);
            	
-        bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
+        bufferOffset = (bufferOffset + runWrite) % dmaBufferSize;
         ByteDisplacement -= runWrite;
     }
 }
@@ -1539,15 +1696,21 @@ ByteDisplacement - # of bytes to process.
 
 --*/
 {
-    ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
+    const ULONG dmaBufferSize = m_ulDmaBufferSize;
+    if (dmaBufferSize == 0)
+    {
+        return;
+    }
+
+    ULONG bufferOffset = m_ullLinearPosition % dmaBufferSize;
 
     // Normally this will loop no more than once for a single wrap, but if
     // many bytes have been displaced then this may loops many times.
     while (ByteDisplacement > 0)
     {
-        ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
+        ULONG runWrite = min(ByteDisplacement, dmaBufferSize - bufferOffset);
         m_SaveData.WriteData(m_pDmaBuffer + bufferOffset, runWrite);
-        bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
+        bufferOffset = (bufferOffset + runWrite) % dmaBufferSize;
         ByteDisplacement -= runWrite;
     }
 }
@@ -1665,14 +1828,27 @@ VOID CMiniportWaveRTStream::OnHwNotify
     KIRQL oldIrql;
     KeAcquireSpinLock(&m_PositionSpinLock, &oldIrql);
 
-    if (m_bHwPrepared && m_ulNotificationsPerBuffer && m_ulDmaBufferSize)
+    const ULONG notificationsPerBuffer = m_ulNotificationsPerBuffer;
+    const ULONG dmaBufferSize = m_ulDmaBufferSize;
+    const LARGE_INTEGER performanceCounterFrequency = m_ullPerformanceCounterFrequency;
+
+    if (!m_bHwPrepared ||
+        notificationsPerBuffer == 0 ||
+        dmaBufferSize == 0 ||
+        performanceCounterFrequency.QuadPart == 0)
+    {
+        KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+        return;
+    }
+
     {
         LARGE_INTEGER qpcFrequency;
         LARGE_INTEGER qpc = KeQueryPerformanceCounter(&qpcFrequency);
-        LONGLONG hnsCurrentTime = KSCONVERT_PERFORMANCE_TIME(m_ullPerformanceCounterFrequency.QuadPart, qpc);
+        LONGLONG hnsCurrentTime =
+            KSCONVERT_PERFORMANCE_TIME(performanceCounterFrequency.QuadPart, qpc);
 
         UpdatePosition(qpc);
-        ULONG blockBytes = m_ulDmaBufferSize / m_ulNotificationsPerBuffer;
+        ULONG blockBytes = dmaBufferSize / notificationsPerBuffer;
         ULONGLONG block = blockBytes ? (m_ullLinearPosition / blockBytes) : 0;
         if (block != m_ullHwNotifyBlock)
         {
@@ -1744,20 +1920,30 @@ TimerNotifyRT
         return;
     }
 
+    KIRQL oldIrql;
+    KeAcquireSpinLock(&_this->m_PositionSpinLock, &oldIrql);
+
     // jinlon: hardware stream (fallback timer or 1 ms retry after early BCIS)
-    if (_this->m_bHwPrepared && _this->m_ulNotificationsPerBuffer && _this->m_ulDmaBufferSize)
+    if (_this->m_bHwPrepared &&
+        _this->m_ulNotificationsPerBuffer &&
+        _this->m_ulDmaBufferSize)
     {
+        KeReleaseSpinLock(&_this->m_PositionSpinLock, oldIrql);
         _this->OnHwNotify(FALSE);
         return;
     }
 
-    KIRQL oldIrql;
-    KeAcquireSpinLock(&_this->m_PositionSpinLock, &oldIrql);
-
     qpc = KeQueryPerformanceCounter(&qpcFrequency);
+    const LARGE_INTEGER performanceCounterFrequency = _this->m_ullPerformanceCounterFrequency;
+    if (performanceCounterFrequency.QuadPart == 0)
+    {
+        KeReleaseSpinLock(&_this->m_PositionSpinLock, oldIrql);
+        return;
+    }
 
     // Convert ticks to 100ns units.
-    LONGLONG  hnsCurrentTime = KSCONVERT_PERFORMANCE_TIME(_this->m_ullPerformanceCounterFrequency.QuadPart, qpc);
+    LONGLONG  hnsCurrentTime =
+        KSCONVERT_PERFORMANCE_TIME(performanceCounterFrequency.QuadPart, qpc);
 
     // Calculate the time elapsed since the last we ran DPC that matched Notification interval. Note that the division by 10000 
     // to convert to milliseconds may cause us to lose some of the time, so we will carry the remainder forward.

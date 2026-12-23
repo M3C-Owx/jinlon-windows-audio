@@ -965,6 +965,7 @@ CSaveData::WriteData
 
     BOOL                        fSaveFrame = FALSE;
     ULONG                       ulSaveFrameIndex = 0;
+    const ULONG                 frameCount = m_ulFrameCount;
     KIRQL                       oldIrql;
 
     // If stream writing is disabled, then exit.
@@ -977,6 +978,11 @@ CSaveData::WriteData
     DPF_ENTER(("[CSaveData::WriteData ulByteCount=%lu]", ulByteCount));
 
     if( 0 == ulByteCount )
+    {
+        return;
+    }
+
+    if (frameCount == 0)
     {
         return;
     }
@@ -1020,7 +1026,7 @@ CSaveData::WriteData
         {
             InterlockedExchange( (LONG *)&(m_fFrameUsed[m_ulFrameIndex]), TRUE );
             ulSaveFrameIndex = m_ulFrameIndex;
-            m_ulFrameIndex = (m_ulFrameIndex + 1) % m_ulFrameCount;
+            m_ulFrameIndex = (m_ulFrameIndex + 1) % frameCount;
         }
 
         // Write the left over if the next frame is available.

@@ -1,0 +1,101 @@
+name: codeql
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: Analyze (c-cpp)
+    runs-on: windows-2022
+    env:
+      WDKVER: 10.0.26100.6584
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+
+      - name: Install SDK + WDK (NuGet, where src/Directory.Build.props expects them)
+        shell: pwsh
+        run: |
+          foreach ($p in 'Microsoft.Windows.SDK.CPP', 'Microsoft.Windows.SDK.CPP.x64', 'Microsoft.Windows.WDK.x64') {
+            nuget install $p -Version $env:WDKVER -OutputDirectory packages -NonInteractive
+            if ($LASTEXITCODE) { throw "nuget failed for $p" }
+          }
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: c-cpp
+          build-mode: manual
+          queries: security-extended
+
+      - name: Build APO DLL (jinlonapo.dll)
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cd src\jinlonapo
+          cl /nologo /O2 /MT /EHsc /LD /DUNICODE /D_UNICODE ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\um" ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\shared" ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\ucrt" ^
+            jinlonapo.cpp /Fe:jinlonapo.dll ^
+            /link /MANIFEST:NO /DEF:jinlonapo.def ^
+            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\um\x64" ^
+            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\ucrt\x64" ^
+            ole32.lib uuid.lib kernel32.lib advapi32.lib
+          if errorlevel 1 exit /b 1
+          copy /y jinlonapo.dll ..\jinlonaudio\jinlonapo.dll
+
+      - name: Build tray app (JinlonAudioTray.exe)
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cd src\jinlontray
+          rc /nologo jinlontray.rc
+          if errorlevel 1 exit /b 1
+          cl /nologo /O2 /MT /EHsc /DUNICODE /D_UNICODE ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\um" ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\shared" ^
+            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\ucrt" ^
+            jinlontray.cpp jinlontray.res /Fe:JinlonAudioTray.exe ^
+            /link /SUBSYSTEM:WINDOWS ^
+            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\um\x64" ^
+            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\ucrt\x64" ^
+            user32.lib gdi32.lib shell32.lib advapi32.lib
+          if errorlevel 1 exit /b 1
+
+      - name: Build Comet Lake kernel drivers
+        shell: pwsh
+        run: |
+          $binDirs = Get-ChildItem packages -Recurse -Filter stampinf.exe | Sort-Object { $_.FullName -notmatch '\\x64\\' } | Select-Object -ExpandProperty DirectoryName -Unique
+          $env:PATH = ($binDirs -join ';') + ';' + $env:PATH
+          $projects = [ordered]@{
+            sklhdaudbus = 'src/sklhdaudbus/sklhdaudbus/sklhdaudbus.vcxproj'
+            max98357a   = 'src/max98357a/max98357a/max98357a.vcxproj'
+            rt5682      = 'src/rt5682/rt5682/rt5682.vcxproj'
+            jinlonaudio = 'src/jinlonaudio/jinlonaudio.vcxproj'
+          }
+          foreach ($n in $projects.Keys) {
+            msbuild $projects[$n] /m /p:Configuration=Release /p:Platform=x64 `
+              /p:SpectreMitigation=false /p:Driver_SpectreMitigation=false `
+              /p:SignMode=Off /p:EnableInf2cat=false "/p:OutDir=$PWD\out\$n\"
+            if ($LASTEXITCODE) { throw "build failed: $n" }
+          }
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:c-cpp"

@@ -155,6 +155,12 @@ void ToneGenerator::GenerateSine
     BYTE *          buffer;
     size_t          length;
     size_t          copyBytes;
+    const DWORD     frameSize = m_FrameSize;
+
+    if (frameSize == 0)
+    {
+        goto ZeroBuffer;
+    }
 
     // if muted, or tone generator disabled via registry,
     // we deliver silence.
@@ -177,8 +183,8 @@ void ToneGenerator::GenerateSine
     //
     if (m_PartialFrameBytes)
     {
-        ASSERT(m_FrameSize > m_PartialFrameBytes);
-        DWORD offset = m_FrameSize - m_PartialFrameBytes;
+        ASSERT(frameSize > m_PartialFrameBytes);
+        DWORD offset = frameSize - m_PartialFrameBytes;
         copyBytes = MIN(m_PartialFrameBytes, length);
         RtlCopyMemory(buffer, m_PartialFrame + offset, copyBytes);
         RtlZeroMemory(m_PartialFrame + offset, copyBytes);
@@ -193,13 +199,13 @@ void ToneGenerator::GenerateSine
     // Copy all the aligned frames.
     // 
 
-    size_t frames = length/m_FrameSize;
+    size_t frames = length/frameSize;
 
     for (size_t i = 0; i < frames; ++i)
     {
-        InitNewFrame(buffer, m_FrameSize);
-        buffer += m_FrameSize;
-        length -= m_FrameSize;
+        InitNewFrame(buffer, frameSize);
+        buffer += frameSize;
+        length -= frameSize;
     }
 
     IF_TRUE_JUMP(length == 0, Done);
@@ -207,11 +213,11 @@ void ToneGenerator::GenerateSine
     //
     // Copy any partial frame at the end.
     //
-    ASSERT(m_FrameSize > length);
-    InitNewFrame(m_PartialFrame, m_FrameSize);
+    ASSERT(frameSize > length);
+    InitNewFrame(m_PartialFrame, frameSize);
     RtlCopyMemory(buffer, m_PartialFrame, length);
     RtlZeroMemory(m_PartialFrame, length);
-    m_PartialFrameBytes = m_FrameSize - (DWORD)length;    
+    m_PartialFrameBytes = frameSize - (DWORD)length;    
     
 Done:
     KeRestoreFloatingPointState(&saveData);
@@ -233,7 +239,22 @@ NTSTATUS ToneGenerator::Init
 {
     NTSTATUS        status      = STATUS_SUCCESS;
     KFLOATING_SAVE  saveData;
-    
+
+    if (WfExt == NULL ||
+        WfExt->Format.nChannels == 0 ||
+        WfExt->Format.wBitsPerSample < 8 ||
+        WfExt->Format.nSamplesPerSec == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    const DWORD frameSize =
+        (DWORD)WfExt->Format.nChannels * WfExt->Format.wBitsPerSample / 8;
+    if (frameSize == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     //
     // This sample supports PCM formats only. 
     //
@@ -264,7 +285,7 @@ NTSTATUS ToneGenerator::Init
     m_SamplesPerSecond  = WfExt->Format.nSamplesPerSec; // samples per sec.
     m_Mute              = false;
     m_SampleIncrement   = (m_Frequency * TWO_PI) / (double)m_SamplesPerSecond;
-    m_FrameSize         = (DWORD)m_ChannelCount * m_BitsPerSample/8;
+    m_FrameSize         = frameSize;
     ASSERT(m_FrameSize == WfExt->Format.nBlockAlign);
     
     //
