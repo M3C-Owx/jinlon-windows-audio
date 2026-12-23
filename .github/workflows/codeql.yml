@@ -19,7 +19,6 @@ jobs:
     runs-on: windows-2022
     env:
       WDKVER: 10.0.26100.6584
-      JSOFPACKAGES: ${{ runner.temp }}\packages
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
@@ -29,8 +28,10 @@ jobs:
       - name: Install SDK + WDK (NuGet, where src/Directory.Build.props expects them)
         shell: pwsh
         run: |
+          $pkgDir = Join-Path $env:RUNNER_TEMP 'packages'
+          "JSOFPACKAGES=$pkgDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           foreach ($p in 'Microsoft.Windows.SDK.CPP', 'Microsoft.Windows.SDK.CPP.x64', 'Microsoft.Windows.WDK.x64') {
-            nuget install $p -Version $env:WDKVER -OutputDirectory "$env:JSOFPACKAGES" -NonInteractive
+            nuget install $p -Version $env:WDKVER -OutputDirectory "$pkgDir" -NonInteractive
             if ($LASTEXITCODE) { throw "nuget failed for $p" }
           }
 
