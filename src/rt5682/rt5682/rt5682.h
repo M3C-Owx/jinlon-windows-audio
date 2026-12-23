@@ -4,6 +4,7 @@
 #pragma warning(disable:4200)  // suppress nameless struct/union warning
 #pragma warning(disable:4201)  // suppress nameless struct/union warning
 #pragma warning(disable:4214)  // suppress bit field types other than int warning
+#define POOL_NX_OPTIN 1
 #include <initguid.h>
 #include <wdm.h>
 

@@ -2,6 +2,7 @@
 #define _SKLHDAUDBUS_H_
 
 #define POOL_ZERO_DOWN_LEVEL_SUPPORT
+#define POOL_NX_OPTIN 1
 
 #pragma warning(disable:4200)  // suppress nameless struct/union warning
 #pragma warning(disable:4201)  // suppress nameless struct/union warning

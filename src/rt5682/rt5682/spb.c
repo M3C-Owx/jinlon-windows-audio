@@ -65,7 +65,7 @@ NTSTATUS Status indicating success or failure
 	{
 		status = WdfMemoryCreate(
 			WDF_NO_OBJECT_ATTRIBUTES,
-			NonPagedPool,
+			NonPagedPoolNx,
 			RT5682_POOL_TAG,
 			length,
 			&memory,
@@ -182,7 +182,7 @@ SpbBurstWriteDataSynchronously(
 	} SPB_TRANSFER;
 
 	size_t seq_size = sizeof(SPB_TRANSFER) + (sizeof(SPB_TRANSFER_LIST_ENTRY) * (Count - 1));
-	SPB_TRANSFER* seq = ExAllocatePoolWithTag(NonPagedPool, seq_size, RT5682_POOL_TAG);
+	SPB_TRANSFER* seq = ExAllocatePoolWithTag(NonPagedPoolNx, seq_size, RT5682_POOL_TAG);
 	if (!seq)
 		return STATUS_NO_MEMORY;
 
@@ -279,7 +279,7 @@ NTSTATUS Status indicating success or failure
 	{
 		status = WdfMemoryCreate(
 			WDF_NO_OBJECT_ATTRIBUTES,
-			NonPagedPool,
+			NonPagedPoolNx,
 			RT5682_POOL_TAG,
 			Length,
 			&memory,
@@ -379,16 +379,19 @@ NTSTATUS Status indicating success or failure
 	if (SpbContext->SpbLock != NULL)
 	{
 		WdfObjectDelete(SpbContext->SpbLock);
+		SpbContext->SpbLock = NULL;
 	}
 
 	if (SpbContext->ReadMemory != NULL)
 	{
 		WdfObjectDelete(SpbContext->ReadMemory);
+		SpbContext->ReadMemory = NULL;
 	}
 
 	if (SpbContext->WriteMemory != NULL)
 	{
 		WdfObjectDelete(SpbContext->WriteMemory);
+		SpbContext->WriteMemory = NULL;
 	}
 }
 
@@ -438,7 +441,6 @@ NTSTATUS Status indicating success or failure
 			"Error creating IoTarget object - %!STATUS!",
 			status);
 
-		WdfObjectDelete(SpbContext->SpbIoTarget);
 		goto exit;
 	}
 
@@ -489,7 +491,7 @@ NTSTATUS Status indicating success or failure
 	//
 	status = WdfMemoryCreate(
 		WDF_NO_OBJECT_ATTRIBUTES,
-		NonPagedPool,
+		NonPagedPoolNx,
 		RT5682_POOL_TAG,
 		DEFAULT_SPB_BUFFER_SIZE,
 		&SpbContext->WriteMemory,
@@ -507,7 +509,7 @@ NTSTATUS Status indicating success or failure
 
 	status = WdfMemoryCreate(
 		WDF_NO_OBJECT_ATTRIBUTES,
-		NonPagedPool,
+		NonPagedPoolNx,
 		RT5682_POOL_TAG,
 		DEFAULT_SPB_BUFFER_SIZE,
 		&SpbContext->ReadMemory,

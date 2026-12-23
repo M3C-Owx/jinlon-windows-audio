@@ -955,6 +955,7 @@ NTSTATUS JsofEpStart(_In_ ULONG ep)
             irq_disarm(ep);
             ctx->Bus.TriggerDSP(ctx->Bus.Context, e->Stream, FALSE);
             e->DmaRunning = FALSE;
+            codec(ctx, ep, FALSE);
             reg_ep(ctx, ep, L"StartError", (ULONG)ctx->IpcLastError);
             if (attempt == 0) {
                 /* Try lightweight single-endpoint re-prepare first if the DSP is still alive;

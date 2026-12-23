@@ -9,7 +9,7 @@ Signature   = "$Windows NT$"
 Class       = MEDIA
 Provider    = %ProviderName%
 ClassGUID   = {4d36e96c-e325-11ce-bfc1-08002be10318}
-DriverVer   = 12/23/2026,1.4.3.0
+DriverVer   = 12/23/2026,1.4.4.0
 CatalogFile = jinlonaudio.cat
 PnpLockDown = 1
 
@@ -79,7 +79,7 @@ HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"NumAPOInterfaces",0x
 HKCR,AudioEngine\AudioProcessingObjects\%JINLON_APO_CLSID%,"APOInterface0",,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
 ; Register Jinlon Built-in DMIC Noise Suppression APO (same jinlonapo.dll)
 HKCR,CLSID\%JINLON_MIC_APO_CLSID%,,,%JINLON_MIC_APO_FriendlyName%
-HKCR,CLSID\%JINLON_MIC_APO_CLSID%\InprocServer32,,,%13%\jinlonapo.dll
+HKCR,CLSID\%JINLON_MIC_APO_CLSID%\InprocServer32,,0x00020000,%13%\jinlonapo.dll
 HKCR,CLSID\%JINLON_MIC_APO_CLSID%\InprocServer32,"ThreadingModel",,"Both"
 HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"FriendlyName",,%JINLON_MIC_APO_FriendlyName%
 HKCR,AudioEngine\AudioProcessingObjects\%JINLON_MIC_APO_CLSID%,"Copyright",,"Jinlon Windows Audio Contributors"
@@ -178,7 +178,7 @@ HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
 
 [JINLON_SA.NT]
 Include  = ks.inf, wdmaudio.inf
-Needs    = KS.Registration, WDMAUDIO.Registration
+Needs    = KS.Registration, WDMAUDIO.Registration, mssysfx.CopyFilesAndRegister
 CopyFiles = JINLON_SA.CopyList, JINLON_SA.FwList
 AddReg   = JINLON_SA.AddReg
 
