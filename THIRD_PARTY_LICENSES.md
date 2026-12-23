@@ -27,6 +27,11 @@ No proprietary or paid third-party binaries are included.
     (0 dB) to eliminate preamp hiss (paired with clean +18 dB digital gain in SOF DSP).
   - Fixed HID Consumer Control inline button bitmask (`0x01`/`0x02`/`0x04`/`0x08` instead of
     `1`/`2`/`3`/`4`) and added button release report (`ControlCode = 0`) after each press.
+- Modifications (v1.0.6):
+  - Enabled hardware Stereo DAC Noise Gate 2 (`RT5682_NG2_EN` in `RT5682_STO_NG2_CTRL_1`) on Comet Lake
+    to suppress idle hiss/electrical whine during digital silence.
+  - Added `CSAudioEndpointStart`/`Stop` headphone amplifier power management (`rt5682_hp_set_power`,
+    matching upstream Linux `rt5682_hp_event` `PRE_PMU`/`POST_PMD` sequence).
 - Full license text: `src/rt5682/LICENSE.txt`.
 
 ## 5. `src/jinlonsof/firmware/` — BSD-3-Clause License (SOF Project)
