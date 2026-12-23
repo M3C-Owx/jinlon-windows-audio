@@ -19,6 +19,7 @@ jobs:
     runs-on: windows-2022
     env:
       WDKVER: 10.0.26100.6584
+      JSOFPACKAGES: ${{ runner.temp }}\packages
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
@@ -29,7 +30,7 @@ jobs:
         shell: pwsh
         run: |
           foreach ($p in 'Microsoft.Windows.SDK.CPP', 'Microsoft.Windows.SDK.CPP.x64', 'Microsoft.Windows.WDK.x64') {
-            nuget install $p -Version $env:WDKVER -OutputDirectory packages -NonInteractive
+            nuget install $p -Version $env:WDKVER -OutputDirectory "$env:JSOFPACKAGES" -NonInteractive
             if ($LASTEXITCODE) { throw "nuget failed for $p" }
           }
 
@@ -47,13 +48,13 @@ jobs:
           if errorlevel 1 exit /b 1
           cd src\jinlonapo
           cl /nologo /O2 /MT /EHsc /LD /DUNICODE /D_UNICODE ^
-            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\um" ^
-            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\shared" ^
-            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\ucrt" ^
+            /I"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\um" ^
+            /I"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\shared" ^
+            /I"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\ucrt" ^
             jinlonapo.cpp /Fe:jinlonapo.dll ^
             /link /MANIFEST:NO /DEF:jinlonapo.def ^
-            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\um\x64" ^
-            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\ucrt\x64" ^
+            /LIBPATH:"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\um\x64" ^
+            /LIBPATH:"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\ucrt\x64" ^
             ole32.lib uuid.lib kernel32.lib advapi32.lib
           if errorlevel 1 exit /b 1
           copy /y jinlonapo.dll ..\jinlonaudio\jinlonapo.dll
@@ -67,20 +68,20 @@ jobs:
           rc /nologo jinlontray.rc
           if errorlevel 1 exit /b 1
           cl /nologo /O2 /MT /EHsc /DUNICODE /D_UNICODE ^
-            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\um" ^
-            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\shared" ^
-            /I"..\..\packages\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\ucrt" ^
+            /I"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\um" ^
+            /I"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\shared" ^
+            /I"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.%WDKVER%\c\Include\10.0.26100.0\ucrt" ^
             jinlontray.cpp jinlontray.res /Fe:JinlonAudioTray.exe ^
             /link /SUBSYSTEM:WINDOWS ^
-            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\um\x64" ^
-            /LIBPATH:"..\..\packages\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\ucrt\x64" ^
+            /LIBPATH:"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\um\x64" ^
+            /LIBPATH:"%JSOFPACKAGES%\Microsoft.Windows.SDK.CPP.x64.%WDKVER%\c\ucrt\x64" ^
             user32.lib gdi32.lib shell32.lib advapi32.lib
           if errorlevel 1 exit /b 1
 
       - name: Build Comet Lake kernel drivers
         shell: pwsh
         run: |
-          $binDirs = Get-ChildItem packages -Recurse -Filter stampinf.exe | Sort-Object { $_.FullName -notmatch '\\x64\\' } | Select-Object -ExpandProperty DirectoryName -Unique
+          $binDirs = Get-ChildItem "$env:JSOFPACKAGES" -Recurse -Filter stampinf.exe | Sort-Object { $_.FullName -notmatch '\\x64\\' } | Select-Object -ExpandProperty DirectoryName -Unique
           $env:PATH = ($binDirs -join ';') + ';' + $env:PATH
           $projects = [ordered]@{
             sklhdaudbus = 'src/sklhdaudbus/sklhdaudbus/sklhdaudbus.vcxproj'
@@ -91,7 +92,7 @@ jobs:
           foreach ($n in $projects.Keys) {
             msbuild $projects[$n] /m /p:Configuration=Release /p:Platform=x64 `
               /p:SpectreMitigation=false /p:Driver_SpectreMitigation=false `
-              /p:SignMode=Off /p:EnableInf2cat=false "/p:OutDir=$PWD\out\$n\"
+              /p:SignMode=Off /p:EnableInf2cat=false "/p:JsofPackages=$env:JSOFPACKAGES" "/p:OutDir=$PWD\out\$n\"
             if ($LASTEXITCODE) { throw "build failed: $n" }
           }
 

@@ -390,7 +390,7 @@ Fdo_EvtDevicePrepareHardware(
 
     //Init Streams
     {
-        UINT8 i;
+        UINT32 i;
         UINT8 streamTags[2] = { 0, 0 };
 
         for (i = 0; i < fdoCtx->numStreams; i++) {
@@ -411,12 +411,12 @@ Fdo_EvtDevicePrepareHardware(
                 /* offset: SDI0=0x80, SDI1=0xa0, ... SDO3=0x160 */
                 stream->sdAddr = fdoCtx->m_BAR0.Base.baseptr + (0x20 * idx + 0x80);
                 /* int mask: SDI0=0x01, SDI1=0x02, ... SDO3=0x80 */
-                stream->int_sta_mask = 1 << i;
-                stream->idx = i;
+                stream->int_sta_mask = 1U << i;
+                stream->idx = (UINT8)i;
                 if (fdoCtx->venId == VEN_INTEL)
                     stream->streamTag = tag;
                 else
-                    stream->streamTag = i + 1;
+                    stream->streamTag = (UINT8)(i + 1);
 
                 stream->posbuf = (UINT32 *)(((UINT8 *)fdoCtx->posbuf) + (idx * 8));
 
