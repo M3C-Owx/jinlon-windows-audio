@@ -16,8 +16,8 @@
 #define TRAY_UID    1001
 
 static const wchar_t* kProfileTitle[4] = {
-    L"B&O Stock",
-    L"B&O + Bass",
+    L"ChromeOS Stock",
+    L"Stock + Bass",
     L"Movie / Voice",
     L"Flat"
 };
@@ -204,7 +204,7 @@ static void PaintFlyout(HWND hwnd) {
     SelectObject(hdc, g_fHeaderSub);
     SetTextColor(hdc, kColGold);
     RECT rcHSub = { 16, 34, kFlyW - 16, 50 };
-    DrawTextW(hdc, L"3-Band DRC  \x2022  ChromeOS B&O Engine", -1, &rcHSub, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+    DrawTextW(hdc, L"3-Band DRC  \x2022  Speaker EQ Engine", -1, &rcHSub, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
     // 4 Profile cards
     for (int i = 0; i < 4; i++) {

@@ -37,7 +37,7 @@ DEFINE_GUID(GUID_JinlonMicNsEffect,
     0xc9e3d752, 0x5a2f, 0x4b04, 0x9f, 0x83, 0x6e, 0x02, 0xb4, 0xc5, 0xd6, 0xf7);
 
 static volatile LONG g_dllRefs = 0;
-static volatile LONG g_liveProfile = 0;       // 0=B&O Stock, 1=B&O+Bass, 2=Movie/Voice, 3=Flat
+static volatile LONG g_liveProfile = 0;       // 0=ChromeOS Stock, 1=Stock+Bass, 2=Movie/Voice, 3=Flat
 static volatile LONG g_liveTrimTenths = 0;    // -60..+30 (-6.0..+3.0 dB)
 static volatile LONG g_liveMicNs = 1;         // 1=ON, 0=OFF
 static volatile LONG g_liveBoardId = 0;       // 0=jinlon, 1=akemi, 2=dragonair, 3=dratini, 4=kindred, 5=kled
