@@ -503,6 +503,11 @@ NTSTATUS BOOTCODEC(
 		break;
 	case PlatformCometLake:
 		status = rt5682_reg_burstWrite(devContext, setDefaultsCometLake, sizeof(setDefaultsCometLake) / sizeof(struct reg));
+		if (NT_SUCCESS(status)) {
+			// jinlon: enable hardware Stereo DAC Noise Gate 2 to mute idle hiss/whine during digital silence
+			status = rt5682_reg_update(devContext, RT5682_STO_NG2_CTRL_1,
+				RT5682_NG2_EN_MASK, RT5682_NG2_EN);
+		}
 		break;
 	case PlatformTigerLake:
 		status = rt5682_reg_burstWrite(devContext, setDefaultsTigerLake, sizeof(setDefaultsTigerLake) / sizeof(struct reg));
@@ -537,6 +542,76 @@ NTSTATUS BOOTCODEC(
 }
 
 int CsAudioArg2 = 1;
+
+// Upstream Linux sound/soc/codecs/rt5682.c rt5682_hp_event (PRE_PMU / POST_PMD) sequence.
+// Caller must hold pDevice->Interrupt passive lock (or run in OnD0Entry before ConnectInterrupt).
+static NTSTATUS rt5682_hp_set_power(PRTEK_CONTEXT pDevice, BOOLEAN enable)
+{
+	NTSTATUS status;
+	if (enable) {
+		status = rt5682_reg_update(pDevice, RT5682_HP_CTRL_2,
+			RT5682_HP_C2_DAC_AMP_MUTE, 0);
+		if (!NT_SUCCESS(status)) return status;
+		status = rt5682_reg_update(pDevice, RT5682_HP_LOGIC_CTRL_2,
+			RT5682_HP_LC2_SIG_SOUR2_MASK, RT5682_HP_LC2_SIG_SOUR2_REG);
+		if (!NT_SUCCESS(status)) return status;
+		status = rt5682_reg_update(pDevice, RT5682_DEPOP_1, 0x60, 0x60);
+		if (!NT_SUCCESS(status)) return status;
+		status = rt5682_reg_update(pDevice, RT5682_DAC_ADC_DIG_VOL1, 0x00c0, 0x0080);
+		if (!NT_SUCCESS(status)) return status;
+		status = rt5682_reg_update(pDevice, RT5682_HP_CTRL_2,
+			RT5682_HP_C2_DAC_L_EN | RT5682_HP_C2_DAC_R_EN,
+			RT5682_HP_C2_DAC_L_EN | RT5682_HP_C2_DAC_R_EN);
+		if (!NT_SUCCESS(status)) return status;
+
+		LARGE_INTEGER interval;
+		interval.QuadPart = -10 * 1000 * 5; // 5 ms settle
+		KeDelayExecutionThread(KernelMode, false, &interval);
+
+		status = rt5682_reg_update(pDevice, RT5682_CHARGE_PUMP_1,
+			RT5682_CP_SW_SIZE_MASK, RT5682_CP_SW_SIZE_L);
+	}
+	else {
+		status = rt5682_reg_update(pDevice, RT5682_HP_CTRL_2,
+			RT5682_HP_C2_DAC_L_EN | RT5682_HP_C2_DAC_R_EN, 0);
+		if (!NT_SUCCESS(status)) return status;
+		status = rt5682_reg_update(pDevice, RT5682_HP_CTRL_2,
+			RT5682_HP_C2_DAC_AMP_MUTE, RT5682_HP_C2_DAC_AMP_MUTE);
+		if (!NT_SUCCESS(status)) return status;
+		status = rt5682_reg_update(pDevice, RT5682_CHARGE_PUMP_1,
+			RT5682_CP_SW_SIZE_MASK, RT5682_CP_SW_SIZE_M);
+		if (!NT_SUCCESS(status)) return status;
+		status = rt5682_reg_update(pDevice, RT5682_DEPOP_1, 0x60, 0x0);
+		if (!NT_SUCCESS(status)) return status;
+		status = rt5682_reg_update(pDevice, RT5682_DAC_ADC_DIG_VOL1, 0x00c0, 0x0000);
+	}
+	if (NT_SUCCESS(status)) {
+		pDevice->HpPoweredOn = enable;
+	}
+	return status;
+}
+
+VOID Rt5682HpPowerWorkItem(IN WDFWORKITEM WorkItem)
+{
+	WDFDEVICE device = (WDFDEVICE)WdfWorkItemGetParentObject(WorkItem);
+	PRTEK_CONTEXT pDevice = GetDeviceContext(device);
+
+	if (!pDevice->ConnectInterrupt) {
+		return;
+	}
+
+	WdfInterruptAcquireLock(pDevice->Interrupt);
+	for (;;) {
+		BOOLEAN wantOn = (InterlockedCompareExchange(&pDevice->HpTargetOn, 0, 0) != 0);
+		if (wantOn == pDevice->HpPoweredOn) {
+			break;
+		}
+		if (!NT_SUCCESS(rt5682_hp_set_power(pDevice, wantOn))) {
+			break;
+		}
+	}
+	WdfInterruptReleaseLock(pDevice->Interrupt);
+}
 
 VOID
 CSAudioRegisterEndpoint(
@@ -595,6 +670,23 @@ CsAudioCallbackFunction(
 	else if (localArg.endpointType != CSAudioEndpointTypeHeadphone &&
 		localArg.endpointType != CSAudioEndpointTypeMicJack) { //check both in case user decides to record first
 		return;
+	}
+
+	if (localArg.endpointType == CSAudioEndpointTypeHeadphone) {
+		if (localArg.endpointRequest == CSAudioEndpointStart) {
+			InterlockedExchange(&pDevice->HpTargetOn, 1);
+			if (pDevice->HpWorkItem != NULL) {
+				WdfWorkItemEnqueue(pDevice->HpWorkItem);
+			}
+			return;
+		}
+		if (localArg.endpointRequest == CSAudioEndpointStop) {
+			InterlockedExchange(&pDevice->HpTargetOn, 0);
+			if (pDevice->HpWorkItem != NULL) {
+				WdfWorkItemEnqueue(pDevice->HpWorkItem);
+			}
+			return;
+		}
 	}
 
 	if (localArg.endpointRequest == CSAudioEndpointI2SParameters &&
@@ -1059,6 +1151,11 @@ Status
 		return status;
 	}
 
+	pDevice->HpPoweredOn = TRUE;
+	if (InterlockedCompareExchange(&pDevice->HpTargetOn, 0, 0) == 0) {
+		(void)rt5682_hp_set_power(pDevice, FALSE);
+	}
+
 	pDevice->ConnectInterrupt = true;
 
 	RtekCompleteIdleIrp(pDevice);
@@ -1093,6 +1190,10 @@ Status
 	PRTEK_CONTEXT pDevice = GetDeviceContext(FxDevice);
 
 	pDevice->ConnectInterrupt = false;
+
+	if (pDevice->HpWorkItem != NULL) {
+		WdfWorkItemFlush(pDevice->HpWorkItem);
+	}
 
 	return STATUS_SUCCESS;
 }
@@ -1460,6 +1561,9 @@ Rt5682EvtDeviceAdd(
 	devContext->FxDevice = device;
 
 	devContext->ReclockRequested = FALSE;
+	devContext->HpTargetOn = 0;
+	devContext->HpPoweredOn = TRUE;
+	devContext->HpWorkItem = NULL;
 
 	WDF_IO_QUEUE_CONFIG_INIT(&queueConfig, WdfIoQueueDispatchManual);
 
@@ -1523,6 +1627,25 @@ Rt5682EvtDeviceAdd(
 			status);
 
 		return status;
+	}
+
+	{
+		WDF_OBJECT_ATTRIBUTES workItemAttributes;
+		WDF_WORKITEM_CONFIG workItemConfig;
+
+		WDF_OBJECT_ATTRIBUTES_INIT(&workItemAttributes);
+		workItemAttributes.ParentObject = device;
+		WDF_WORKITEM_CONFIG_INIT(&workItemConfig, Rt5682HpPowerWorkItem);
+
+		status = WdfWorkItemCreate(&workItemConfig,
+			&workItemAttributes,
+			&devContext->HpWorkItem);
+		if (!NT_SUCCESS(status)) {
+			RtekPrint(DEBUG_LEVEL_ERROR, DBG_PNP,
+				"Error creating HP power work item - %!STATUS!",
+				status);
+			return status;
+		}
 	}
 
 	return status;

@@ -183,6 +183,10 @@ typedef struct _RTEK_CONTEXT
 	UINT32 mclk;
 	UINT32 freq;
 	UINT32 slotWidth;
+
+	WDFWORKITEM HpWorkItem;
+	LONG HpTargetOn;
+	BOOLEAN HpPoweredOn;
 } RTEK_CONTEXT, *PRTEK_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RTEK_CONTEXT, GetDeviceContext)
