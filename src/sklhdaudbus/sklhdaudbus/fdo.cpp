@@ -247,7 +247,7 @@ Fdo_EvtDevicePrepareHardware(
                 SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
                     "Found BAR0: 0x%llx (size 0x%lx)\n", pDescriptor->u.Memory.Start.QuadPart, pDescriptor->u.Memory.Length);
 
-                fdoCtx->m_BAR0.Base.Base = MmMapIoSpace(pDescriptor->u.Memory.Start, pDescriptor->u.Memory.Length, MmNonCached);
+                fdoCtx->m_BAR0.Base.Base = MmMapIoSpaceEx(pDescriptor->u.Memory.Start, pDescriptor->u.Memory.Length, PAGE_READWRITE | PAGE_NOCACHE);
                 fdoCtx->m_BAR0.Len = pDescriptor->u.Memory.Length;
 
                 SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
@@ -259,7 +259,7 @@ Fdo_EvtDevicePrepareHardware(
                     "Found BAR4: 0x%llx (size 0x%lx)\n", pDescriptor->u.Memory.Start.QuadPart, pDescriptor->u.Memory.Length);
 
                 //BAR4 is an optional ADSP memory mapping
-                fdoCtx->m_BAR4.Base.Base = MmMapIoSpace(pDescriptor->u.Memory.Start, pDescriptor->u.Memory.Length, MmNonCached);
+                fdoCtx->m_BAR4.Base.Base = MmMapIoSpaceEx(pDescriptor->u.Memory.Start, pDescriptor->u.Memory.Length, PAGE_READWRITE | PAGE_NOCACHE);
                 fdoCtx->m_BAR4.Len = pDescriptor->u.Memory.Length;
 
                 SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
@@ -365,22 +365,23 @@ Fdo_EvtDevicePrepareHardware(
         return status;
     }
 
-    fdoCtx->streams = (PHDAC_STREAM)ExAllocatePoolZero(NonPagedPool, sizeof(HDAC_STREAM) * fdoCtx->numStreams, SKLHDAUDBUS_POOL_TAG);
+    fdoCtx->streams = (PHDAC_STREAM)ExAllocatePoolZero(NonPagedPoolNx, sizeof(HDAC_STREAM) * fdoCtx->numStreams, SKLHDAUDBUS_POOL_TAG);
     if (!fdoCtx->streams) {
         return STATUS_NO_MEMORY;
     }
 
+    PHYSICAL_ADDRESS lowAddr = { 0 }, boundary = { 0 };
     PHYSICAL_ADDRESS maxAddr;
     maxAddr.QuadPart = fdoCtx->is64BitOK ? MAXULONG64 : MAXULONG32;
 
-    fdoCtx->posbuf = MmAllocateContiguousMemory(PAGE_SIZE, maxAddr);
+    fdoCtx->posbuf = MmAllocateContiguousNodeMemory(PAGE_SIZE, lowAddr, maxAddr, boundary, PAGE_READWRITE, MM_ANY_NODE_OK);
     if (!fdoCtx->posbuf) {
         return STATUS_NO_MEMORY;
     }
 
     RtlZeroMemory(fdoCtx->posbuf, PAGE_SIZE);
 
-    fdoCtx->rb = (UINT8 *)MmAllocateContiguousMemory(PAGE_SIZE, maxAddr);
+    fdoCtx->rb = (UINT8 *)MmAllocateContiguousNodeMemory(PAGE_SIZE, lowAddr, maxAddr, boundary, PAGE_READWRITE, MM_ANY_NODE_OK);
     if (!fdoCtx->rb) {
         return STATUS_NO_MEMORY;
     }
@@ -424,7 +425,7 @@ Fdo_EvtDevicePrepareHardware(
                     stream->spib_addr = fdoCtx->spbcap + HDA_SPB_BASE + (HDA_SPB_INTERVAL * idx) + HDA_SPB_SPIB;
                 }
 
-                stream->bdl = (PHDAC_BDLENTRY)MmAllocateContiguousMemory(BDL_SIZE, maxAddr);
+                stream->bdl = (PHDAC_BDLENTRY)MmAllocateContiguousNodeMemory(BDL_SIZE, lowAddr, maxAddr, boundary, PAGE_READWRITE, MM_ANY_NODE_OK);
                 if (stream->bdl) {
                     RtlZeroMemory(stream->bdl, BDL_SIZE);
                 }
@@ -451,7 +452,7 @@ Fdo_EvtDevicePrepareHardware(
                 nhltBaseAddr.QuadPart = nhltAddr;
 
                 if (nhltAddr != 0 && nhltSz != 0) {
-                    fdoCtx->nhlt = MmMapIoSpace(nhltBaseAddr, nhltSz, MmCached);
+                    fdoCtx->nhlt = MmMapIoSpaceEx(nhltBaseAddr, nhltSz, PAGE_READWRITE);
                     if (!fdoCtx->nhlt) {
                         return STATUS_NO_MEMORY;
                     }
@@ -468,9 +469,11 @@ Fdo_EvtDevicePrepareHardware(
         SOF_TPLG sofTplg = { 0 };
         NTSTATUS status2 = GetSOFTplg(Device, &sofTplg);
         if (NT_SUCCESS(status2) && sofTplg.magic == SOFTPLG_MAGIC) {
-            fdoCtx->sofTplg = ExAllocatePoolUninitialized(NonPagedPool, sofTplg.length, SKLHDAUDBUS_POOL_TAG);
-            RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
-            fdoCtx->sofTplgSz = sofTplg.length;
+            fdoCtx->sofTplg = ExAllocatePoolUninitialized(NonPagedPoolNx, sofTplg.length, SKLHDAUDBUS_POOL_TAG);
+            if (fdoCtx->sofTplg != NULL) {
+                RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
+                fdoCtx->sofTplgSz = sofTplg.length;
+            }
         }
     }
 

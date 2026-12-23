@@ -13,6 +13,12 @@ No proprietary or paid third-party binaries are included.
 - Derived from `coolstar/sklhdaudbus` (Copyright 2024 CoolStar).
 - Modifications: disabled legacy HDA codec child enumeration (`g_JinlonEnumerateHdaCodecs = FALSE`)
   so the Intel SST DSP child PDO is handled cleanly on Jinlon.
+- Modifications (v1.0.8):
+  - HVCI / Memory Integrity hardening: defined `POOL_NX_OPTIN 1`, switched pool allocations to
+    `NonPagedPoolNx`, added `NULL` check after `sofTplg` allocation, switched DMA/BDL contiguous
+    allocations to `MmAllocateContiguousNodeMemory(..., PAGE_READWRITE, ...)`, and switched
+    BAR0/BAR4/NHLT mappings to `MmMapIoSpaceEx`.
+  - Synced INF, `.vcxproj`, and `.rc` versions to `1.0.8.0`.
 - Full license text: `src/sklhdaudbus/LICENSE.txt`.
 
 ## 3. `src/max98357a/` — Apache License 2.0
@@ -22,6 +28,9 @@ No proprietary or paid third-party binaries are included.
   - Serialized `CSAudioEndpointStart`/`Stop` and `WdfDeviceStopIdle`/`ResumeIdle` onto a single
     `WDFWORKITEM` to prevent unbalanced idle counters and out-of-order GPIO writes.
   - Unregister callback and flush/delete work item before `GpioTargetDeinitialize` in `OnReleaseHardware`.
+- Modifications (v1.0.5):
+  - HVCI / Memory Integrity hardening: defined `POOL_NX_OPTIN 1` and called
+    `ExInitializeDriverRuntime(DrvRtPoolNxOptIn)` in `DriverEntry`.
 - Full license text: `src/max98357a/LICENSE.txt`.
 
 ## 4. `src/rt5682/` — Apache License 2.0
@@ -39,6 +48,12 @@ No proprietary or paid third-party binaries are included.
 - Modifications (v1.0.7):
   - Replaced unchecked per-ISR `WdfWorkItemCreate` in `OnInterruptIsr` with a single reusable
     `JdetWorkItem` flushed in `OnD0Exit` alongside `HpWorkItem`.
+- Modifications (v1.0.8):
+  - HVCI / Memory Integrity hardening: defined `POOL_NX_OPTIN 1`, called
+    `ExInitializeDriverRuntime(DrvRtPoolNxOptIn)` in `DriverEntry`, and switched active SPB pool
+    allocations to `NonPagedPoolNx`.
+  - Removed erroneous `WdfObjectDelete` on failed `WdfIoTargetCreate` and cleared deleted handles
+    in `SpbTargetDeinitialize`.
 - Full license text: `src/rt5682/LICENSE.txt`.
 
 ## 5. `src/jinlonsof/firmware/` — BSD-3-Clause License (SOF Project)

@@ -30,6 +30,8 @@ DriverEntry(
 	RtekPrint(DEBUG_LEVEL_INFO, DBG_INIT,
 		"Driver Entry\n");
 
+	ExInitializeDriverRuntime(DrvRtPoolNxOptIn);
+
 	WDF_DRIVER_CONFIG_INIT(&config, Rt5682EvtDeviceAdd);
 
 	WDF_OBJECT_ATTRIBUTES_INIT(&attributes);

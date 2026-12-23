@@ -1031,10 +1031,11 @@ HDA_AllocateContiguousDmaBuffer(
 		return STATUS_INVALID_DEVICE_REQUEST;
 	}
 
+    PHYSICAL_ADDRESS lowAddr = { 0 }, boundary = { 0 };
     PHYSICAL_ADDRESS maxAddr;
     maxAddr.QuadPart = devData->FdoContext->is64BitOK ? MAXULONG64 : MAXULONG32;
 
-    PVOID dmaBuf = MmAllocateContiguousMemory(RequestedBufferSize, maxAddr);
+    PVOID dmaBuf = MmAllocateContiguousNodeMemory(RequestedBufferSize, lowAddr, maxAddr, boundary, PAGE_READWRITE, MM_ANY_NODE_OK);
     if (!dmaBuf) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }

@@ -122,7 +122,7 @@ static bool SaveConfig(HWND hwnd) {
     if (rc != ERROR_SUCCESS) {
         MessageBoxW(hwnd,
             L"Could not write to HKLM\\SOFTWARE\\JinlonAudio.\n"
-            L"Re-run 4-install-audio.ps1 as Administrator once to unlock non-admin switching.",
+            L"Re-run install.cmd as Administrator once to unlock non-admin switching.",
             L"Jinlon Audio", MB_OK | MB_ICONWARNING);
         return false;
     }
