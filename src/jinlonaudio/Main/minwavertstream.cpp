@@ -1884,7 +1884,23 @@ VOID CMiniportWaveRTStream::OnHwNotify
             if (m_ulHwIrqRetries < 8)
             {
                 m_ulHwIrqRetries++;
-                ExSetTimer(m_pNotificationTimer, (-1) * HNSTIME_PER_MILLISECOND, 0, NULL);
+                LONGLONG delayHns = HNSTIME_PER_MILLISECOND;
+                if (FromIrq && blockBytes > 0 && m_ulDmaMovementRate > 0)
+                {
+                    ULONG posInBlock = (ULONG)(m_ullLinearPosition % blockBytes);
+                    ULONG remBytes = blockBytes - posInBlock;
+                    // Aim right after the predicted DPIB block crossing (+250 us cushion) to reduce wakeups on battery.
+                    delayHns = (LONGLONG)(((ULONGLONG)remBytes * 10000000ULL) / m_ulDmaMovementRate) + 2500LL;
+                    if (delayHns < HNSTIME_PER_MILLISECOND)
+                    {
+                        delayHns = HNSTIME_PER_MILLISECOND;
+                    }
+                    else if (delayHns > 4 * HNSTIME_PER_MILLISECOND)
+                    {
+                        delayHns = 4 * HNSTIME_PER_MILLISECOND;
+                    }
+                }
+                ExSetTimer(m_pNotificationTimer, -delayHns, 0, NULL);
             }
             else
             {

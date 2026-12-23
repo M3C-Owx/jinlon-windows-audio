@@ -41,7 +41,7 @@ static volatile LONG g_liveProfile = 0;       // 0=B&O Stock, 1=B&O+Bass, 2=Movi
 static volatile LONG g_liveTrimTenths = 0;    // -60..+30 (-6.0..+3.0 dB)
 static volatile LONG g_liveMicNs = 1;         // 1=ON, 0=OFF
 static volatile LONG g_liveBoardId = 0;       // 0=jinlon, 1=akemi, 2=dragonair, 3=dratini, 4=kindred, 5=kled
-static volatile LONG g_watcherStarted = 0;
+static SRWLOCK g_watcherLock = SRWLOCK_INIT;
 static HANDLE g_watcherStopEvent = nullptr;
 static HANDLE g_watcherThread = nullptr;
 
@@ -72,7 +72,10 @@ static void ReadLiveConfigFromRegistry() {
     }
 }
 
-static DWORD WINAPI ConfigWatcherThread(LPVOID) {
+static DWORD WINAPI ConfigWatcherThread(LPVOID param) {
+    HANDLE stopEvt = static_cast<HANDLE>(param);
+    if (!stopEvt) return 0;
+
     ReadLiveConfigFromRegistry();
     HANDLE regEvt = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!regEvt) return 0;
@@ -84,7 +87,7 @@ static DWORD WINAPI ConfigWatcherThread(LPVOID) {
         }
         if (hKey) {
             if (RegNotifyChangeKeyValue(hKey, FALSE, REG_NOTIFY_CHANGE_LAST_SET, regEvt, TRUE) == ERROR_SUCCESS) {
-                HANDLE waits[2] = { g_watcherStopEvent, regEvt };
+                HANDLE waits[2] = { stopEvt, regEvt };
                 DWORD w = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
                 if (w == WAIT_OBJECT_0) break;
                 ReadLiveConfigFromRegistry();
@@ -94,7 +97,7 @@ static DWORD WINAPI ConfigWatcherThread(LPVOID) {
             hKey = nullptr;
         }
         // Key didn't exist yet; retry every 2 seconds until created or stop signaled
-        if (WaitForSingleObject(g_watcherStopEvent, 2000) == WAIT_OBJECT_0) break;
+        if (WaitForSingleObject(stopEvt, 2000) == WAIT_OBJECT_0) break;
         ReadLiveConfigFromRegistry();
     }
 
@@ -104,13 +107,51 @@ static DWORD WINAPI ConfigWatcherThread(LPVOID) {
 }
 
 static void EnsureConfigWatcherStarted() {
-    if (InterlockedCompareExchange(&g_watcherStarted, 1, 0) == 0) {
+    AcquireSRWLockExclusive(&g_watcherLock);
+    if (!g_watcherThread) {
         ReadLiveConfigFromRegistry();
-        g_watcherStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!g_watcherStopEvent) {
+            g_watcherStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        } else {
+            ResetEvent(g_watcherStopEvent);
+        }
         if (g_watcherStopEvent) {
-            g_watcherThread = CreateThread(nullptr, 0, ConfigWatcherThread, nullptr, 0, nullptr);
+            g_watcherThread = CreateThread(nullptr, 0, ConfigWatcherThread, g_watcherStopEvent, 0, nullptr);
         }
     }
+    ReleaseSRWLockExclusive(&g_watcherLock);
+}
+
+static bool StopConfigWatcherForUnload() {
+    AcquireSRWLockExclusive(&g_watcherLock);
+    HANDLE hThread = g_watcherThread;
+    if (g_watcherStopEvent) {
+        SetEvent(g_watcherStopEvent);
+    }
+    g_watcherThread = nullptr;
+    ReleaseSRWLockExclusive(&g_watcherLock);
+
+    if (hThread) {
+        DWORD w = WaitForSingleObject(hThread, 2000);
+        if (w == WAIT_OBJECT_0) {
+            CloseHandle(hThread);
+        } else {
+            AcquireSRWLockExclusive(&g_watcherLock);
+            if (!g_watcherThread) {
+                g_watcherThread = hThread;
+            }
+            ReleaseSRWLockExclusive(&g_watcherLock);
+            return false;
+        }
+    }
+
+    AcquireSRWLockExclusive(&g_watcherLock);
+    if (!g_watcherThread && InterlockedCompareExchange(&g_dllRefs, 0, 0) == 0 && g_watcherStopEvent) {
+        CloseHandle(g_watcherStopEvent);
+        g_watcherStopEvent = nullptr;
+    }
+    ReleaseSRWLockExclusive(&g_watcherLock);
+    return true;
 }
 
 static const APO_REG_PROPERTIES g_regProps = {
@@ -809,22 +850,22 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hInst);
     } else if (reason == DLL_PROCESS_DETACH && reserved == nullptr) {
+        // Never wait on threads inside DllMain (OS loader lock deadlock risk).
         if (g_watcherStopEvent) {
             SetEvent(g_watcherStopEvent);
-            if (g_watcherThread) {
-                WaitForSingleObject(g_watcherThread, 500);
-                CloseHandle(g_watcherThread);
-                g_watcherThread = nullptr;
-            }
-            CloseHandle(g_watcherStopEvent);
-            g_watcherStopEvent = nullptr;
         }
     }
     return TRUE;
 }
 
 STDAPI DllCanUnloadNow(void) {
-    return (g_dllRefs == 0) ? S_OK : S_FALSE;
+    if (InterlockedCompareExchange(&g_dllRefs, 0, 0) != 0) {
+        return S_FALSE;
+    }
+    if (!StopConfigWatcherForUnload()) {
+        return S_FALSE;
+    }
+    return (InterlockedCompareExchange(&g_dllRefs, 0, 0) == 0) ? S_OK : S_FALSE;
 }
 
 STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {

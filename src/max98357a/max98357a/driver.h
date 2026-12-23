@@ -82,7 +82,8 @@ typedef struct _MAXM_CONTEXT
 	PCALLBACK_OBJECT CSAudioAPICallback;
 	PVOID CSAudioAPICallbackObj;
 
-	BOOLEAN CSAudioRequestsOn;
+	LONG TargetOn;
+	BOOLEAN StopIdleActive;
 
 } MAXM_CONTEXT, *PMAXM_CONTEXT;
 

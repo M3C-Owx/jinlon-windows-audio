@@ -184,6 +184,7 @@ typedef struct _RTEK_CONTEXT
 	UINT32 freq;
 	UINT32 slotWidth;
 
+	WDFWORKITEM JdetWorkItem;
 	WDFWORKITEM HpWorkItem;
 	LONG HpTargetOn;
 	BOOLEAN HpPoweredOn;
