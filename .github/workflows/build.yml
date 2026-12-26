@@ -128,8 +128,12 @@ jobs:
           New-Item -ItemType Directory -Force dist\drivers | Out-Null
           Export-Certificate -Cert $cert -FilePath dist\jinlon-test.cer | Out-Null
           function Sign($file) {
-            & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint $file
-            if ($LASTEXITCODE) { throw "signing failed: $file" }
+            & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint /tr http://timestamp.digicert.com /td SHA256 $file
+            if ($LASTEXITCODE) {
+              Write-Warning "Timestamped signing failed for $file (exit $LASTEXITCODE); retrying without timestamp."
+              & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint $file
+              if ($LASTEXITCODE) { throw "signing failed: $file" }
+            }
           }
           Copy-Item attestation\drivers\* dist\drivers\ -Recurse
           foreach ($n in 'sklhdaudbus', 'max98357a', 'rt5682', 'jinlonaudio') {

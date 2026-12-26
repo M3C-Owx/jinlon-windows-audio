@@ -19,6 +19,9 @@ No proprietary or paid third-party binaries are included.
     allocations to `MmAllocateContiguousNodeMemory(..., PAGE_READWRITE, ...)`, and switched
     BAR0/BAR4/NHLT mappings to `MmMapIoSpaceEx`.
   - Synced INF, `.vcxproj`, and `.rc` versions to `1.0.8.0`.
+- Modifications (v1.0.9):
+  - Synchronized `ADSPRegisterInterrupt` and `ADSPUnregisterInterrupt` with
+    `WdfInterruptAcquireLock`/`WdfInterruptReleaseLock` to prevent ISR races.
 - Full license text: `src/sklhdaudbus/LICENSE.txt`.
 
 ## 3. `src/max98357a/` — Apache License 2.0

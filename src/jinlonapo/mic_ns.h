@@ -80,6 +80,12 @@ public:
             hp1_[ch].SetHighpass(fs, 1200.0f);
             lp2_[ch].SetLowpass(fs, 3600.0f);
             hp2_[ch].SetHighpass(fs, 3600.0f);
+            lp0Align1_[ch].SetLowpass(fs, 1200.0f);
+            hp0Align1_[ch].SetHighpass(fs, 1200.0f);
+            lp0Align2_[ch].SetLowpass(fs, 3600.0f);
+            hp0Align2_[ch].SetHighpass(fs, 3600.0f);
+            lp1Align2_[ch].SetLowpass(fs, 3600.0f);
+            hp1Align2_[ch].SetHighpass(fs, 3600.0f);
             presence_[ch].SetPeaking(fs, 2500.0f, 1.1f, 2.0f);
         }
         // Stronger suppression on rumble (<300 Hz) and hiss (>3600 Hz), gentler on speech core
@@ -97,6 +103,9 @@ public:
             lp0_[ch].Reset(); hp0_[ch].Reset();
             lp1_[ch].Reset(); hp1_[ch].Reset();
             lp2_[ch].Reset(); hp2_[ch].Reset();
+            lp0Align1_[ch].Reset(); hp0Align1_[ch].Reset();
+            lp0Align2_[ch].Reset(); hp0Align2_[ch].Reset();
+            lp1Align2_[ch].Reset(); hp1Align2_[ch].Reset();
             presence_[ch].Reset();
         }
         for (int b = 0; b < 4; b++) band_[b].Reset();
@@ -115,9 +124,12 @@ public:
             for (unsigned int k = 0; k < blk; k++) {
                 for (unsigned int ch = 0; ch < channels; ch++) {
                     float x = hpIn_[ch].Process(buf[(pos + k) * channels + ch]);
-                    float v0 = lp0_[ch].Process(x);
+                    float v0Raw = lp0_[ch].Process(x);
+                    float v0Mid = lp0Align1_[ch].Process(v0Raw) + hp0Align1_[ch].Process(v0Raw);
+                    float v0 = lp0Align2_[ch].Process(v0Mid) + hp0Align2_[ch].Process(v0Mid);
                     float r0 = hp0_[ch].Process(x);
-                    float v1 = lp1_[ch].Process(r0);
+                    float v1Raw = lp1_[ch].Process(r0);
+                    float v1 = lp1Align2_[ch].Process(v1Raw) + hp1Align2_[ch].Process(v1Raw);
                     float r1 = hp1_[ch].Process(r0);
                     float v2 = lp2_[ch].Process(r1);
                     float v3 = hp2_[ch].Process(r1);
@@ -155,6 +167,7 @@ public:
 private:
     Biquad hpIn_[2], presence_[2];
     LR4Filter lp0_[2], hp0_[2], lp1_[2], hp1_[2], lp2_[2], hp2_[2];
+    LR4Filter lp0Align1_[2], hp0Align1_[2], lp0Align2_[2], hp0Align2_[2], lp1Align2_[2], hp1Align2_[2];
     NoiseBand band_[4];
     FastLimiter limiter_;
 };
