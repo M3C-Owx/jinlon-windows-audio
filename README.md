@@ -167,4 +167,6 @@ cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxil
 
 Original code is MIT-licensed (`LICENSE`). Third-party open-source components (`SimpleAudioSample`, `sklhdaudbus`, `max98357a`, `rt5682`, SOF firmware) retain their original permissive licenses (`THIRD_PARTY_LICENSES.md`).
 
+If you reuse code from this repository, please retain the MIT license and copyright notice and link back to `M3C-Owx/jinlon-windows-audio`. If this driver helped you get audio working on your Chromebook, a star on GitHub is always appreciated.
+
 All product, hardware, and OS names are trademarks of their respective owners and are used for compatibility reference only. This project is not affiliated with or endorsed by Google, HP, Lenovo, Acer, Intel, Realtek, Maxim, or Microsoft.

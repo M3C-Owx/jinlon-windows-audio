@@ -177,8 +177,6 @@ struct CrasBandCompressor {
             if (makeupDb > maxAutoMakeupDb) makeupDb = maxAutoMakeupDb;
         }
         masterGainLin = powf(10.0f, (makeupDb + boost_db) / 20.0f);
-        envDb = -96.0f;
-        curGain = masterGainLin;
     }
 
     void Reset() { envDb = -96.0f; curGain = masterGainLin; }
@@ -202,7 +200,6 @@ struct FastLimiter {
     void Configure(float fs, float ceilingLin = 0.89125f, float releaseSec = 0.04f) {
         ceiling = ceilingLin;
         releaseCoeff = expf(-1.0f / (fs * releaseSec));
-        env = 0.0f;
     }
 
     void Reset() { env = 0.0f; }
@@ -247,6 +244,8 @@ public:
             hpLow_[ch].SetHighpass(fs_, bp.fLowMid);
             lpMid_[ch].SetLowpass(fs_, bp.fMidHigh);
             hpHigh_[ch].SetHighpass(fs_, bp.fMidHigh);
+            lpLowAlign_[ch].SetLowpass(fs_, bp.fMidHigh);
+            hpLowAlign_[ch].SetHighpass(fs_, bp.fMidHigh);
         }
 
         float autoMakeup = (profile_ == kProfileVoice) ? 3.5f : 0.0f;
@@ -291,6 +290,8 @@ public:
             hpLow_[ch].Reset();
             lpMid_[ch].Reset();
             hpHigh_[ch].Reset();
+            lpLowAlign_[ch].Reset();
+            hpLowAlign_[ch].Reset();
             accentEq_[ch].Reset();
         }
         for (int s = 0; s < 10; s++) { eqL_[s].Reset(); eqR_[s].Reset(); }
@@ -331,8 +332,10 @@ public:
                     inR += harm;
                 }
 
-                float lL = lpLow_[0].Process(inL);
-                float lR = lpLow_[1].Process(inR);
+                float lRawL = lpLow_[0].Process(inL);
+                float lRawR = lpLow_[1].Process(inR);
+                float lL = lpLowAlign_[0].Process(lRawL) + hpLowAlign_[0].Process(lRawL);
+                float lR = lpLowAlign_[1].Process(lRawR) + hpLowAlign_[1].Process(lRawR);
                 float rL = hpLow_[0].Process(inL);
                 float rR = hpLow_[1].Process(inR);
                 float mL = lpMid_[0].Process(rL);
@@ -392,6 +395,7 @@ private:
     int numEqL_ = 0, numEqR_ = 0;
     Biquad subHp_, subLp_, harmHp_, harmLp_;
     LR4Filter lpLow_[2], hpLow_[2], lpMid_[2], hpHigh_[2];
+    LR4Filter lpLowAlign_[2], hpLowAlign_[2];
     CrasBandCompressor band_[3];
     Biquad eqL_[10], eqR_[10];
     Biquad accentEq_[2];

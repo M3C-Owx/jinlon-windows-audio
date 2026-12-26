@@ -77,11 +77,18 @@ if (-not $allMicrosoftSigned) {
 
 Write-Host '== 5. Installing driver packages (sklhdaudbus, max98357a, rt5682, jinlonaudio)'
 $rebootNeeded = (-not $allMicrosoftSigned) -and (-not $testSigningWasOn)
+$failed = @()
 foreach ($d in $resolvedInfs) {
     Write-Host "   Installing $($d.Rel) ..."
     & pnputil.exe /add-driver $d.Full /install
-    Write-Host "   -> exit $LASTEXITCODE"
-    if ($LASTEXITCODE -eq 3010) { $rebootNeeded = $true }
+    $code = $LASTEXITCODE
+    Write-Host "   -> exit $code"
+    if ($code -eq 3010) {
+        $rebootNeeded = $true
+    } elseif ($code -ne 0 -and $code -ne 259) {
+        Write-Warning "   Failed to install $($d.Rel) (exit $code)"
+        $failed += "$($d.Rel) (exit $code)"
+    }
 }
 
 # Unlock HKLM:\SOFTWARE\JinlonAudio for standard users and auto-detect Hatch board from SMBIOS
@@ -105,7 +112,11 @@ try {
 } catch {}
 
 Write-Host ''
-if ((-not $allMicrosoftSigned) -and (-not $testSigningWasOn)) {
+if ($failed.Count -gt 0) {
+    Write-Host 'ERROR: One or more driver packages failed to install:' -ForegroundColor Red
+    foreach ($f in $failed) { Write-Host "  - $f" -ForegroundColor Red }
+    exit 1
+} elseif ((-not $allMicrosoftSigned) -and (-not $testSigningWasOn)) {
     Write-Host 'Test-signing was just enabled. REBOOT now so Windows loads the drivers.'
     Write-Host 'If any audio device does not start after reboot, run this script one more time.'
 } elseif ($rebootNeeded) {

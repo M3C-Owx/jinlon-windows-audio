@@ -3,8 +3,12 @@
  * Zero external dependencies, single-instance, HiDPI-aware, live-updates HKLM\SOFTWARE\JinlonAudio
  * so jinlonapo.dll switches Speaker profiles and Master Trim instantly with zero restart.
  */
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>

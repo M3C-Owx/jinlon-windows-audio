@@ -498,13 +498,20 @@ static NTSTATUS start_locked(PJSOF_CONTEXT ctx)
     JsofRegSetULong(ctx, L"CsAudioStatus", (ULONG)status);
 
     /*
-     * Boot guard: if the previous DSP bring-up never finished (crash/hang), skip the DSP
-     * this time so Windows can boot; the flag is cleared by a successful bring-up or by
-     * deleting the "BootGuard" value.
+     * Boot guard: if the previous DSP bring-up never finished (crash/power loss), skip
+     * the DSP for this boot so Windows starts cleanly. Allow up to 3 consecutive strikes
+     * before staying disabled until BootGuard is cleared manually.
      */
     if (JsofRegGetULong(ctx, L"BootGuard") != 0) {
-        JSOF_LOG("previous DSP bring-up did not complete; DSP disabled (clear BootGuard to retry)");
+        ULONG strikes = JsofRegGetULong(ctx, L"BootGuardStrikes") + 1;
+        JsofRegSetULong(ctx, L"BootGuardStrikes", strikes);
         JsofRegSetULong(ctx, L"BootGuardTripped", 1);
+        if (strikes < 3) {
+            JSOF_LOG("previous DSP bring-up did not complete (strike %u/3); skipping once", strikes);
+            (void)JsofRegSetULongFlush(ctx, L"BootGuard", 0);
+        } else {
+            JSOF_LOG("previous DSP bring-up failed %u times; DSP disabled (clear BootGuard to retry)", strikes);
+        }
         return STATUS_RETRY;
     }
     status = JsofRegSetULongFlush(ctx, L"BootGuard", 1);
@@ -530,6 +537,7 @@ static NTSTATUS start_locked(PJSOF_CONTEXT ctx)
         }
     }
     /* bring-up finished (successfully or with a clean error): disarm the guard */
+    JsofRegSetULong(ctx, L"BootGuardStrikes", 0);
     (void)JsofRegSetULongFlush(ctx, L"BootGuard", 0);
     return status;
 }

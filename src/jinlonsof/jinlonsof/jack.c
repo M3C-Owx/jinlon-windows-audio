@@ -26,8 +26,9 @@ typedef struct _JSOF_JACK {
     PJSOF_JACK_CALLBACK Callback;
 
     KMUTEX Mutex;                       /* serializes open / close / cleanup (PASSIVE only) */
+    BOOLEAN Initialized;
     BOOLEAN Opening;                    /* an open is queued/in progress */
-    BOOLEAN Stopping;
+    volatile BOOLEAN Stopping;
     volatile BOOLEAN Closing;           /* close_target in progress: read loop must stop */
     PVOID TargetEntry;                  /* target device change notification (query-remove) */
     PFILE_OBJECT File;
@@ -112,6 +113,10 @@ static VOID send_read(VOID)
     IoSetCompletionRoutine(irp, read_complete, NULL, TRUE, TRUE, TRUE);
     KeClearEvent(&g_jack.ReadIdle);
     (void)IoCallDriver(g_jack.Target, irp);
+    KeMemoryBarrier();
+    if (JACK_QUIET()) {
+        IoCancelIrp(irp);
+    }
 }
 
 static NTSTATUS read_complete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
@@ -371,8 +376,10 @@ NTSTATUS JsofJackStart(_In_ PDEVICE_OBJECT Fdo, _In_ PJSOF_JACK_CALLBACK Callbac
     KeInitializeEvent(&g_jack.ReadIdle, NotificationEvent, TRUE);
     KeInitializeEvent(&g_jack.ReportIdle, NotificationEvent, TRUE);
     KeInitializeEvent(&g_jack.OpenIdle, NotificationEvent, TRUE);
+    g_jack.Initialized = TRUE;
     g_jack.ReportWork = IoAllocateWorkItem(Fdo);
     if (!g_jack.ReportWork) {
+        g_jack.Initialized = FALSE;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     NTSTATUS st = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange,
@@ -381,6 +388,7 @@ NTSTATUS JsofJackStart(_In_ PDEVICE_OBJECT Fdo, _In_ PJSOF_JACK_CALLBACK Callbac
     if (!NT_SUCCESS(st)) {
         IoFreeWorkItem(g_jack.ReportWork);
         g_jack.ReportWork = NULL;
+        g_jack.Initialized = FALSE;
     }
     return st;
 }
@@ -388,6 +396,9 @@ NTSTATUS JsofJackStart(_In_ PDEVICE_OBJECT Fdo, _In_ PJSOF_JACK_CALLBACK Callbac
 VOID JsofJackStop(VOID)
 {
     PAGED_CODE();
+    if (!g_jack.Initialized) {
+        return;
+    }
     g_jack.Stopping = TRUE;
     if (g_jack.NotifyEntry) {
         (void)IoUnregisterPlugPlayNotificationEx(g_jack.NotifyEntry);
@@ -410,4 +421,5 @@ VOID JsofJackStop(VOID)
         RtlZeroMemory(&g_jack.Link, sizeof(g_jack.Link));
     }
     g_jack.Callback = NULL;
+    g_jack.Initialized = FALSE;
 }

@@ -68,8 +68,14 @@ NTSTATUS ADSPRegisterInterrupt(_In_ PVOID _context, _In_ PADSP_INTERRUPT_CALLBAC
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	devData->FdoContext->dspInterruptCallback = callback;
+	if (devData->FdoContext->Interrupt) {
+		WdfInterruptAcquireLock(devData->FdoContext->Interrupt);
+	}
 	devData->FdoContext->dspInterruptContext = callbackContext;
+	devData->FdoContext->dspInterruptCallback = callback;
+	if (devData->FdoContext->Interrupt) {
+		WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
+	}
 	return STATUS_SUCCESS;
 }
 
@@ -82,8 +88,14 @@ NTSTATUS ADSPUnregisterInterrupt(_In_ PVOID _context) {
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
+	if (devData->FdoContext->Interrupt) {
+		WdfInterruptAcquireLock(devData->FdoContext->Interrupt);
+	}
 	devData->FdoContext->dspInterruptCallback = NULL;
 	devData->FdoContext->dspInterruptContext = NULL;
+	if (devData->FdoContext->Interrupt) {
+		WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
+	}
 	return STATUS_SUCCESS;
 }
 

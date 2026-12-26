@@ -20,12 +20,22 @@ foreach ($line in (& pnputil.exe /enum-drivers)) {
     }
 }
 
+$thumb = $null
 $cer = Join-Path $here 'jinlon-test.cer'
 if (Test-Path $cer) {
     $thumb = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $cer).Thumbprint
-    foreach ($store in 'Root', 'TrustedPublisher') {
-        Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object Thumbprint -eq $thumb | Remove-Item
-    }
+}
+foreach ($store in 'Root', 'TrustedPublisher') {
+    Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object {
+        $_.Subject -eq 'CN=Jinlon Test' -or ($thumb -and $_.Thumbprint -eq $thumb)
+    } | Remove-Item
+}
+
+if (Test-Path 'HKLM:\SOFTWARE\JinlonAudio') {
+    Remove-Item 'HKLM:\SOFTWARE\JinlonAudio' -Recurse -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run') {
+    Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'JinlonAudioTray' -ErrorAction SilentlyContinue
 }
 
 & bcdedit.exe /set '{current}' testsigning off
